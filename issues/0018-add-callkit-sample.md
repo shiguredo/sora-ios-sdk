@@ -2,7 +2,7 @@
 
 - Priority: Medium
 - Created: 2026-06-03
-- Completed:
+- Completed: 2026-11-30
 - Model: Opus 4.8
 - Branch: feature/add-callkit-sample
 - Polished: 2026-11-26
@@ -73,3 +73,15 @@ iOS SDK に CallKit 対応が存在しない。`Sora/` 配下に `CXProvider` / 
 - サンプル作成の過程で判明した SDK 側の必要対応が洗い出され、対応が必要な場合は本リポジトリで対応するか別 issue 化されていること。
 
 ## 解決方法
+
+CallKit を利用した音声通話サンプルを `sora-ios-sdk-samples` の `SamplesApp` に追加し、https://github.com/shiguredo/sora-ios-sdk-samples/pull/98 で `feature/2026.5` ブランチにマージした。設計方針で変更対象としていた `sora-ios-sdk-quickstart` ではなく、サンプル集側に実装した。
+
+- `SamplesApp/SamplesApp/Features/CallKit/` に `CallKitCallManager`、`CallKitConfigViewController`、`CallKit.storyboard` を追加し、CallKit のシステム標準通話 UI から Sora に音声で発信できるようにした
+- `Sora.usesManualAudio` と `Sora.audioEnabled` で音声ユニットを手動制御し、`CXProviderDelegate` の `provider(_:didActivate:)` でシステムが音声セッションを有効化した後に Sora へ接続する
+- 通話中のミュートと保留に対応した
+- `SamplesApp/Configs/Info.plist` の `UIBackgroundModes` に `audio` と `voip` を追加した
+- `CHANGES.md` に `[ADD]` を、`README.md` にサンプルの説明を追加した
+- 着信 (PushKit) は対象外とした。必要になった時点で別 issue として起票する
+- Sora iOS SDK 側の変更は不要だった
+
+実機で発信、通話、バックグラウンドでの音声継続、通話終了を確認済みである。CallKit はシミュレーターでは動作しないため、確認は実機で行う必要がある。
