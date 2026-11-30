@@ -2,7 +2,7 @@
 
 - Priority: Low
 - Created: 2026-06-03
-- Completed:
+- Completed: 2026-11-30
 - Model: Opus 4.8
 - Branch: feature/refactor-ondisconnectwitherror-rename
 - Polished: 2026-09-03
@@ -71,3 +71,9 @@ if let error {
   ```
 
 ## 解決方法
+
+改名は行わない。`onDisconnectWithError` は error が非 nil のときだけ発火するハンドラであり、`onDisconnect` に改名すると、利用者による `disconnect(error: nil)` や接続候補の破棄でも発火するように読める。`WithError` は冗長な修飾ではなく発火条件を表す情報であるため、名前の短縮だけを目的とした改名は行わない。
+
+`SignalingChannelInternalHandlers` には、nil エラーを含む切断要求で発火する `onDisconnect(Error?, DisconnectReason)` が既にあり、改名すると契約の異なる同名プロパティが同一ファイルに並ぶ。設定箇所へのコメントで区別する方針も、命名の改善としては後退である。
+
+将来的に `SignalingChannel` の再接続・切断まわりの責務を見直す際に、ハンドラの契約と名前を併せて再検討する。現時点ではコード変更を行わない。
