@@ -2,8 +2,8 @@
 
 - Created: 2026-09-07
 - Completed: {YYYY-MM-DD}
-- Branch: feature/add-stereo-audio-output
-- Polished: 2026-09-16
+- Branch: feature/refactor-remove-stereo-media-engine-anchor
+- Polished: 2026-11-30
 
 ## 目的
 
@@ -11,38 +11,43 @@ stereo 設定を維持するためだけに保持している PeerConnection を
 
 ## 現状
 
-当初の調査対象は PR #381 のコミット `16cba6346931d9d631e7061cb5632d193c1a2cb8` と libwebrtc `m150.7871.3.2` だが、PR #381 は 2026-09-08 に develop へマージ済み (squash コミット `003bb73`、リリース 2026.3.0 に含まれる) であり、`16cba634` は develop に存在しない。現行 develop は libwebrtc `m150.7871.3.5` で、以下は現行コードで再確認した所見である。
+当初の調査対象は PR #381 のコミット `16cba6346931d9d631e7061cb5632d193c1a2cb8` と libwebrtc `m150.7871.3.2` だが、PR #381 は 2026-09-08 に develop へマージ済み (squash コミット `003bb73`、リリース 2026.3.0 に含まれる) であり、`16cba634` は develop の履歴に存在しない。以下は 2026-11-30 時点の現行コードで再確認した所見である。
 
-- `NativePeerChannelFactory` は stereo の場合に `stereoMediaEngineAnchor` として未接続の PeerConnection を保持する。
-- MediaEngine の利用数が 0 になった後の ADM 再初期化で stereo 設定が失われるため、PeerConnectionFactory の保持だけでは足りない。
+- 現行 develop の libwebrtc は `m156.8078.5.1`、SDK は `2026.5.1` である。`m150.7871.3.5` は 2026.3.0 の依存であり、現行ではない。
+- `NativePeerChannelFactory` は stereo の場合に `stereoMediaEngineAnchor` として未接続の PeerConnection を保持する。このコードのコメントは「再 Init ではステレオ設定を失うため」としているが、この前提は現行ビルドには当てはまらない。
+- m150.7871.3.3 (2026-09-07) 以降のビルドは、ADM の stereo 設定を保持し、`Init()` のたびに適用する。webrtc-build の issue 0020 (Completed: 2026-09-11) でこの設定は構築時設定に整理され、現行の `m156.8078.5.1` でも同じ経路で適用される。webrtc-build の `ios_stereo_audio_output.patch` の `RTCStereoAudioOutputTests` は、`Terminate` の後の `Init` でも `StereoPlayout` が要求値のままであることを検証している。webrtc-build の issue 0012 は issue ファイル上は open のままだが、SDK が前提とする挙動は既に取り込まれている。
 - 現在はこの anchor の生成失敗も処理する必要があり、終了時は anchor を閉じてから AudioSession の利用要求を解放する。
-- SDK 側だけで anchor を取り除くと、設定を維持する前提が崩れる。
+- 同じ ADM で MediaEngine の利用数が 0 になり、その後に再初期化が起きるのは、送信側の初回接続で `createClientOfferSDP` の一時 PeerConnection が解放された後、実接続の PeerConnection を生成するまでの間だけである。redirect は旧 PeerConnection の参照が新しい PeerConnection の代入まで `PeerChannelTransportStorage.native` に残るため 0 にならず、通常の切断は同じ factory で ADM を再初期化しない。
+- `SoraTests/StereoAudioOutputTests.swift` の `testClientOfferKeepsStereoPlayoutForNextPeerConnection` は、現行では `audioDeviceModule` が非 nil であることだけを確認しており、ADM の stereo 設定を観測していない。m154 で `RTCAudioDeviceModule` の `stereoPlayoutEnabled()` が削除されたため、SDK から ADM の stereo 設定を直接観測する API はない。
 
 ## 設計方針
 
-- webrtc-build issue 0012 によって ADM 自身が設定を保持するビルドを取り込んだ後、anchor と、そのためだけの生成・失敗・解放処理を削除する。
-- one-time offer、通常の接続、リダイレクトを含め、実際の PeerConnection の利用数が 0 になる遷移を確認する。
+- `stereoMediaEngineAnchor` と、そのためだけの生成・失敗・解放処理を削除する。現行の `m156.8078.5.1` を前提とし、libwebrtc の更新は行わない。
+- MediaEngine の利用数が 0 になる遷移をコード上で特定し、その遷移の後に ADM が再初期化されても stereo 設定が維持されることを確認する。0 になるのは送信側の初回接続の一時 PeerConnection だけで、redirect と通常の切断は 0 にならない。
 - PeerConnection を閉じてから AudioSession の利用要求を解放し、その後に利用者へ完了を通知する順序を維持する。
-- `SoraTests/StereoAudioOutputTests.swift` の `testClientOfferKeepsStereoPlayoutForNextPeerConnection` など、anchor の保持に依存するテストは、再初期化後も設定が維持されるという利用者に必要な性質の検証へ変更する。
+- `testClientOfferKeepsStereoPlayoutForNextPeerConnection` は、anchor の保持を検証するテストではないため、次のように役割を分ける。SDK の単体テストでは、一時 PeerConnection が実際に解放されてから後続の PeerConnection を生成できること、ADM と factory が有効なままであることを確認する。stereo 設定が再初期化後も維持されることは、webrtc-build の `RTCStereoAudioOutputTests` と、0134 の手順による実機の左右再生で確認する。
 
 ## 対応ブランチと依存関係
 
-ユーザー指定の例外として PR #381 の `feature/add-stereo-audio-output` に含める予定だったが、PR #381 は 2026-09-08 に develop へマージ済みのため含められない。develop (2026.3.0) を基点とした新規ブランチで対応する。
-webrtc-build の `feature/m150.7871` で issue 0012 を先に対応し、その成果物を取り込んでから実装する。
-依存ビルドの取り込みは issue 0130 と調整し、バージョン、checksum、`WebRTCInfo` を一致させる。
+- develop (2026.5.1) を基点とした `feature/refactor-remove-stereo-media-engine-anchor` で対応する。
+- libwebrtc の更新は不要である。`Package.swift` の `m156.8078.5.1` と checksum、`Sora/PackageInfo.swift` の `WebRTCInfo` は現行のまま変更しない。
+- 以前の前提だった webrtc-build の `feature/m150.7871` の issue 0012 と、ビルド取り込みでの issue 0130 との調整は不要である。issue 0130 は音声初期化失敗の通知を扱う別の課題であり、本 issue の依存ではない。
 
 ## テスト方針
 
-実際の ADM、PeerConnectionFactory、PeerConnection を使って、接続準備から終了と再接続までを検証する。
-通常の mono と stereo の両方を含め、モックやスタブは使用しない。
-実機の左右の再生確認は、closed 済みの issue 0134 で整備した手順に従い、依存ビルドと anchor 削除の後にも再確認する。
+- 実際の ADM、PeerConnectionFactory、PeerConnection を使い、モックやスタブを使用しない。
+- 一時 PeerConnection の解放は、Debug 構成の `lastClientOfferPeerConnectionForTesting` が nil になるまで待つなどして確認する。Offer の完了 block が呼ばれただけでは、一時 PeerConnection の解放は保証されない。
+- 一時 PeerConnection の解放後に PeerConnection を生成し、ADM が存在し続けること、factory から PC を生成できることを確認する。`audioDeviceModule` が非 nil であることを stereo 設定の維持とみなさない。
+- stereo 設定が ADM の再初期化後も維持されることは、webrtc-build の `RTCStereoAudioOutputTests` で検証されている。SDK 側で同等のことを直接観測する API は m154 以降の ObjC API にはない。
+- 実機の左右の再生確認は、closed 済みの issue 0134 で整備した手順に従い、anchor 削除の後にも再確認する。通常の mono と stereo の両方を含める。
 
 ## 完了条件
 
-- `stereoMediaEngineAnchor` と、それだけのために存在する処理が削除されている。
-- PeerConnection の利用数が 0 になってから再生成しても、stereo 出力設定が維持される。
-- one-time offer とリダイレクトを経た接続が、意図した設定で動作する。
-- 接続失敗、通常の切断、再接続で AudioSession の利用要求が残らない。
+- `stereoMediaEngineAnchor` と、それだけのために存在する処理 (生成失敗の throw、deinit と `releaseAudioSessionRequirement` での close) が削除されている。
+- anchor 削除後も、送信側の初回接続で一時 PeerConnection が解放された後に実接続の PeerConnection を生成して stereo 出力が維持されることを、実機の左右再生で確認している。ADM の再初期化後の保持は webrtc-build の `RTCStereoAudioOutputTests` が検証している。
+- one-time offer と redirect を経た接続で、stereo 出力が維持される。redirect は MediaEngine の再初期化を伴わない回帰確認として扱う。
+- 接続失敗、通常の切断、再接続で AudioSession の利用要求が残らない。接続開始前の disconnect は、既存の契約どおり `MediaChannel` の解放まで要求を保持する。
 - 通常の mono 接続と、切断後の通知・解放の順序を維持する。
+- `testClientOfferKeepsStereoPlayoutForNextPeerConnection` の名前とコメントが、実際に検証している内容と一致している。
 
 ## 解決方法
