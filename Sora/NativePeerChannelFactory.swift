@@ -177,7 +177,7 @@ final class NativePeerChannelFactory: @unchecked Sendable {
     }
 
     // 最後の PeerConnection が破棄されると MediaEngine と ADM は Terminate されますが、
-    // 現行の m156.8078.5.1 では ADM が Init のたびにステレオ設定を再適用するため、
+    // m150.7871.3.3 で ADM の再初期化時にステレオ設定を再適用するよう修正されたため、
     // 未接続の PeerConnection を保持して MediaEngine を維持する必要はありません。
     for info in encoder.supportedCodecs() {
       Logger.debug(
