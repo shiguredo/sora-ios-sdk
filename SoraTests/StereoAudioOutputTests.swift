@@ -1,10 +1,12 @@
+// このファイルは `#if DEBUG` のテスト用アクセサに依存するため、Debug 構成でのみビルドできます。
+
 import AVFoundation
 import WebRTC
 import XCTest
 
 @testable import Sora
 
-/// ステレオ音声出力の ADM 設定、設定検証、音声セッション管理を検証します。
+/// ステレオ音声出力の ADM の生成とライフサイクル、設定検証、音声セッション管理を検証します。
 ///
 /// SDK が利用する実際の RTCAudioDeviceModule と RTCAudioSessionConfiguration を使い、
 /// モックやスタブを使用せずに確認します。
@@ -29,8 +31,13 @@ final class StereoAudioOutputTests: XCTestCase {
     XCTAssertNotNil(factory.audioDeviceModule, "ステレオ有効時に RTCAudioDeviceModule が生成されること")
   }
 
-  /// 一時的な Offer 用 PeerConnection の終了後も、次の接続で ADM のステレオ設定を維持することを確認する
-  func testClientOfferKeepsStereoPlayoutForNextPeerConnection() throws {
+  /// 一時的な Offer 用 PeerConnection が解放された後も、同じ factory で次の PeerConnection を生成できることを確認する
+  ///
+  /// ADM のステレオ設定が再初期化後も維持されることは、webrtc-build の
+  /// `RTCStereoAudioOutputTests` と実機の左右再生で確認する。m154 で
+  /// `RTCAudioDeviceModule` のステレオ設定の getter が削除されたため、
+  /// このテストから ADM の設定値を直接観測することはできない。
+  func testClientOfferReleasesTemporaryPeerConnectionBeforeNextConnection() throws {
     let factory = try NativePeerChannelFactory(
       bypassVoiceProcessing: false,
       audioSessionUsage: .stereoRemoteIO(requiresPlayAndRecord: false))
@@ -41,22 +48,37 @@ final class StereoAudioOutputTests: XCTestCase {
     ) { sdp, error in
       XCTAssertNil(error)
       XCTAssertNotNil(sdp)
+      XCTAssertNotNil(
+        factory.lastClientOfferPeerConnectionForTesting,
+        "一時 PeerConnection を accessor から参照できること")
       offerExpectation.fulfill()
     }
     wait(for: [offerExpectation], timeout: 5)
 
-    // 同じ signaling thread で後続 PC を生成するため、Offer callback と一時 PC の close 完了後に進む。
-    // 続けて PC を入れ替え、redirect のように実接続が一時的に存在しない場合も確認する。
-    for _ in 0..<2 {
-      let peer = try XCTUnwrap(
-        factory.createNativePeerChannel(
-          webRTCConfiguration: webRTCConfiguration,
-          delegate: nil))
-      XCTAssertNotNil(
-        factory.audioDeviceModule,
-        "PeerConnection の作り直し後も ADM を保持すること")
-      peer.close()
-    }
+    // handler は一時 PeerConnection の close() より前に呼ばれるため、
+    // offerExpectation の完了だけでは close() と解放は保証されない。
+    // 解放は完了 block の終了後に起きるため、weak accessor が nil になるまで待つ。
+    // これにより、次の PeerConnection の生成は一時 PeerConnection の解放完了後に実行される。
+    let releaseExpectation = expectation(
+      for: NSPredicate { _, _ in
+        factory.lastClientOfferPeerConnectionForTesting == nil
+      },
+      evaluatedWith: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [releaseExpectation], timeout: 5),
+      .completed,
+      "一時 PeerConnection が解放されること")
+
+    // 一時 PeerConnection の解放後に次の PeerConnection を生成し、
+    // factory と ADM が有効なままであることを確認する。
+    // ADM の非 nil は factory が ADM を保持していることだけを示し、ステレオ設定の維持は示さない。
+    let peer = try XCTUnwrap(
+      factory.createNativePeerChannel(
+        webRTCConfiguration: webRTCConfiguration,
+        delegate: nil),
+      "一時 PeerConnection の解放後に次の PeerConnection を生成できること")
+    XCTAssertNotNil(factory.audioDeviceModule, "次の PeerConnection の生成後も ADM を保持すること")
+    peer.close()
   }
 
   /// 既定のモノラル経路で実際の ADM を生成できることを確認する

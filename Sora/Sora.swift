@@ -384,10 +384,10 @@ public final class Sora: Sendable {
         webSocketChannelHandlers: configuration.webSocketChannelHandlers,
         lifecycleRegistration: lifecycleRegistration)
     } catch {
-      // 設定エラーや ADM 初期化エラーではチャネルが生成されないため、ここで登録を解除する。
+      // 設定エラーや MediaChannel の生成失敗ではチャネルが生成されないため、ここで登録を解除する。
       // これ以降の終端は MediaChannel が解除する。
       lifecycleRegistration.end()
-      // 設定エラーや ADM 初期化エラーはチャネルを登録せず接続試行を終端する。
+      // 設定エラーや MediaChannel の生成失敗はチャネルを登録せず接続試行を終端する。
       // 通常の接続経路と同様に、利用者の callback は connect() の呼び出しスタック外で通知する。
       let connectionTask = ConnectionTask()
       if connectionTask.complete() {
