@@ -69,8 +69,6 @@ final class NativePeerChannelFactory: @unchecked Sendable {
   let audioDevice: RTCAudioDevice?
   /// 接続が保持する音声セッションの要求
   private let audioSessionRequirement: AudioSessionRequirement?
-  /// 一時 Offer や redirect の PC 入れ替えで ADM が再初期化されるのを防ぐ、未接続の PC
-  private let stereoMediaEngineAnchor: RTCPeerConnection?
 
   var nativeFactory: RTCPeerConnectionFactory
 
@@ -81,6 +79,7 @@ final class NativePeerChannelFactory: @unchecked Sendable {
     /// 保持します。`weak` にするのは、Debug 構成の利用者に対して、テスト用の保持が対象の寿命へ
     /// 影響しないようにするためです。テスト側は handler の内側で一時 PC を強参照して保持する
     /// 必要があります (保持しないと `close()` 後の `.closed` を観測できません)。
+    /// 解放 (dealloc) を観測するテストでは保持せず、この accessor が nil になるまで待ちます。
     /// 直近の 1 個だけを保持するため、この accessor を使うテストは `createClientOfferSDP` を
     /// 1 回だけ呼び、他の呼び出しと重ならないようにします。
     /// 代入と保持は Debug 構成だけで行います。Debug 構成では `createClientOfferSDP` のたびに
@@ -120,7 +119,7 @@ final class NativePeerChannelFactory: @unchecked Sendable {
         requiresPlayAndRecord: audioSessionUsage.requiresPlayAndRecord)
     }
     // 通常の VPIO では共有 template を ADM の生成前に確定する。
-    // ステレオでは API 成功後にだけ category を変更するため、後段で登録する。
+    // ステレオでは ADM の生成後に category を登録する。
     if audioSessionUsage.requiresPlayAndRecord, !stereoPlayoutEnabled {
       audioSessionRequirement?.requirePlayAndRecord()
     }
@@ -159,7 +158,6 @@ final class NativePeerChannelFactory: @unchecked Sendable {
       self.audioDeviceModule = adm
       let wrapper = AudioDeviceModuleWrapper(audioDeviceModule: adm)
       self.audioDeviceModuleWrapper = wrapper
-      // ステレオ化に失敗した場合にカテゴリを変更しないよう、API の成功確認後に登録する。
       if stereoPlayoutEnabled, audioSessionUsage.requiresPlayAndRecord {
         audioSessionRequirement?.requirePlayAndRecord()
       }
@@ -178,23 +176,9 @@ final class NativePeerChannelFactory: @unchecked Sendable {
       nativeFactory = factory
     }
 
-    if stereoPlayoutEnabled {
-      // libwebrtc は最後の PC が破棄されると media engine と ADM を Terminate します。
-      // 再 Init ではステレオ設定を失うため、音声セッションの要求を解放するまで参照を保ちます。
-      // SDP・トラック・DataChannel を設定せず、ネットワーク接続や音声入出力は開始しません。
-      guard
-        let anchor = nativeFactory.peerConnection(
-          with: RTCConfiguration(),
-          constraints: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil),
-          delegate: nil)
-      else {
-        throw SoraError.mediaChannelError(reason: "failed to retain stereo audio media engine")
-      }
-      stereoMediaEngineAnchor = anchor
-    } else {
-      stereoMediaEngineAnchor = nil
-    }
-
+    // 最後の PeerConnection が破棄されると MediaEngine と ADM は Terminate されますが、
+    // m150.7871.3.3 で ADM の再初期化時にステレオ設定を再適用するよう修正されたため、
+    // 未接続の PeerConnection を保持して MediaEngine を維持する必要はありません。
     for info in encoder.supportedCodecs() {
       Logger.debug(
         type: .peerChannel,
@@ -213,9 +197,6 @@ final class NativePeerChannelFactory: @unchecked Sendable {
 
   /// 接続終了時に音声セッションの要求を明示的に解放します。
   func releaseAudioSessionRequirement() {
-    // 共有カテゴリを復元する前に、保持用 PC も close します。
-    // media engine の参照自体は、この Factory と保持用 PC の破棄時に解放されます。
-    stereoMediaEngineAnchor?.close()
     audioSessionRequirement?.release()
   }
 
