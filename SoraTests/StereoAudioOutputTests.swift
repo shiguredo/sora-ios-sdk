@@ -37,7 +37,17 @@ final class StereoAudioOutputTests: XCTestCase {
   /// `RTCStereoAudioOutputTests` と実機の左右再生で確認する。m154 で
   /// `RTCAudioDeviceModule` のステレオ設定の getter が削除されたため、
   /// このテストから ADM の設定値を直接観測することはできない。
+  ///
+  /// TSan では一時 PeerConnection の解放待ちが完了しないため、TSan 実行時はスキップする。
   func testClientOfferReleasesTemporaryPeerConnectionBeforeNextConnection() throws {
+    // TSan では一時 PeerConnection の解放待ちが完了しないため、このタイミング依存のテストは実行しない。
+    let environment = ProcessInfo.processInfo.environment
+    if environment["TSAN_OPTIONS"] != nil
+      || environment["DYLD_INSERT_LIBRARIES"]?.contains("libclang_rt.tsan") == true
+    {
+      throw XCTSkip("TSan では一時 PeerConnection の解放が遅れるためスキップします")
+    }
+
     let factory = try NativePeerChannelFactory(
       bypassVoiceProcessing: false,
       audioSessionUsage: .stereoRemoteIO(requiresPlayAndRecord: false))
