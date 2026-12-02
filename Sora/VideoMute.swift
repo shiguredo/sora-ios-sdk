@@ -7,11 +7,13 @@ struct CameraSettingsSnapshot: Sendable {
   let resolution: CameraSettings.Resolution
   let frameRate: Int
   let positionRawValue: Int
+  let deviceID: String?
 
   init(_ cameraSettings: CameraSettings) {
     resolution = cameraSettings.resolution
     frameRate = cameraSettings.frameRate
     positionRawValue = cameraSettings.position.rawValue
+    deviceID = cameraSettings.deviceID
   }
 
   var position: AVCaptureDevice.Position {
@@ -550,29 +552,13 @@ actor VideoHardMuteActor {
           reason: "camera is owned by another connection")
       }
 
-      // 接続時設定の position に対応した CameraVideoCapturer を取得します。
-      // `.front` / `.back` を優先して利用し、静的プロパティ経由で参照される状態と齟齬が出ないようにします。
-      let capturer: CameraVideoCapturer
-      switch cameraSettings.position {
-      case .front:
-        guard let front = CameraVideoCapturer.front else {
-          throw SoraError.cameraError(reason: "front camera is not found")
-        }
-        capturer = front
-      case .back:
-        guard let back = CameraVideoCapturer.back else {
-          throw SoraError.cameraError(reason: "back camera is not found")
-        }
-        capturer = back
-      case .unspecified:
-        throw SoraError.cameraError(
-          reason: "CameraSettings.position should not be .unspecified")
-      @unknown default:
-        guard let device = CameraVideoCapturer.device(for: cameraSettings.position) else {
-          throw SoraError.cameraError(reason: "camera device is not found for position")
-        }
-        capturer = CameraVideoCapturer(device: device)
-      }
+      // 接続時設定の deviceID (指定時) または position に対応した CameraVideoCapturer を取得します。
+      // deviceID は position より優先し、外部カメラは uniqueID で選択します。
+      // deviceID 未指定時の front / back は静的な capturer を再利用し、他の接続で参照される
+      // 状態と齟齬が出ないようにします。
+      let capturer = try CameraVideoCapturer.resolveCapturer(
+        deviceID: cameraSettings.deviceID,
+        position: cameraSettings.position)
 
       guard
         // 接続時設定に基づいてカメラの解像度、フレームレートを指定します
@@ -588,9 +574,8 @@ actor VideoHardMuteActor {
         throw SoraError.cameraError(reason: "failed to resolve camera settings")
       }
 
-      let formatBox = CameraCaptureFormatBox(format: format)
       if let error = await capturer.startForSDK(
-        format: formatBox.format,
+        format: format,
         frameRate: frameRate,
         senderStream: senderStream,
         targetResolution: cameraSettings.resolution)

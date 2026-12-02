@@ -768,8 +768,35 @@ public final class CameraVideoCapturer: Sendable {
   // MARK: インスタンスの取得
 
   /// 利用可能なデバイスのリスト
-  /// RTCCameraVideoCapturer.captureDevices を返します。
-  public static var devices: [AVCaptureDevice] { RTCCameraVideoCapturer.captureDevices() }
+  ///
+  /// `RTCCameraVideoCapturer.captureDevices()` が返す内蔵カメラに加えて、iPadOS 17.0 以降
+  /// (USB-C 搭載 iPad) では USB 接続の外部カメラ (UVC) も含みます。同じ `uniqueID` のデバイスは
+  /// 1 つだけ返します。
+  ///
+  /// 外部カメラは `AVCaptureDevice.position` が `.unspecified` になるため、 `device(for:)` では
+  /// 取得できません。 `uniqueID` を `CameraSettings.deviceID` に指定してください。
+  public static var devices: [AVCaptureDevice] {
+    var result: [AVCaptureDevice] = []
+    var knownIDs = Set<String>()
+    // 内蔵カメラと外部カメラで uniqueID が重複した場合は、先に見つかった方を残す。
+    func appendUnique(_ devices: [AVCaptureDevice]) {
+      for device in devices {
+        if knownIDs.insert(device.uniqueID).inserted {
+          result.append(device)
+        }
+      }
+    }
+    appendUnique(RTCCameraVideoCapturer.captureDevices())
+    guard #available(iOS 17.0, *) else {
+      return result
+    }
+    let session = AVCaptureDevice.DiscoverySession(
+      deviceTypes: [.external],
+      mediaType: .video,
+      position: .unspecified)
+    appendUnique(session.devices)
+    return result
+  }
 
   /// 前面のカメラに対応するデバイス
   ///
@@ -798,7 +825,11 @@ public final class CameraVideoCapturer: Sendable {
   public var captureSession: AVCaptureSession { nativeStorage.captureSession() }
 
   /// 指定したカメラ位置にマッチした最初のデバイスを返します。
-  /// captureDevice(for: .back) とすれば背面カメラを取得できます。
+  /// device(for: .back) とすれば背面カメラを取得できます。
+  ///
+  /// 対象は `.front` / `.back` の内蔵カメラだけです。外部カメラは `position` が `.unspecified` に
+  /// なるため、このメソッドでは取得できません。外部カメラは `devices` から `uniqueID` で検索し、
+  /// `CameraSettings.deviceID` に指定してください。
   public static func device(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
     for device in CameraVideoCapturer.devices {
       switch (device.position, position) {
@@ -809,6 +840,52 @@ public final class CameraVideoCapturer: Sendable {
       }
     }
     return nil
+  }
+
+  /// 指定した `deviceID` または `position` から使用する `CameraVideoCapturer` を解決します。
+  ///
+  /// 接続時のカメラ起動、ハードミュート解除時のカメラ開始、 `flip` の切り替え先 capturer の
+  /// 解決の 3 経路で使います。
+  /// `deviceID` が指定されている場合は `position` より優先し、 `devices`
+  /// から `uniqueID` が一致するデバイスを検索して新しい capturer を生成します。外部カメラは
+  /// `position` で特定できないため、この経路で選択します。 `deviceID` が未指定の場合は従来どおり
+  /// `position` から front / back の capturer を選びます。
+  ///
+  /// `deviceID` が見つからない場合、指定した `position` のカメラが見つからない場合、
+  /// `deviceID` の指定が無い状態で `position` が `.front` / `.back` 以外の場合は
+  /// `SoraError.cameraError` を投げます。
+  static func resolveCapturer(
+    deviceID: String?, position: AVCaptureDevice.Position
+  ) throws -> CameraVideoCapturer {
+    if let deviceID {
+      guard let device = devices.first(where: { $0.uniqueID == deviceID }) else {
+        throw SoraError.cameraError(
+          reason: "camera device is not found for the specified deviceID: \(deviceID)")
+      }
+      return CameraVideoCapturer(device: device)
+    }
+
+    // front / back は静的プロパティ経由で参照し、他の接続と共有する状態と齟齬が出ないようにする。
+    switch position {
+    case .front:
+      guard let front = CameraVideoCapturer.front else {
+        throw SoraError.cameraError(reason: "front camera is not found")
+      }
+      return front
+    case .back:
+      guard let back = CameraVideoCapturer.back else {
+        throw SoraError.cameraError(reason: "back camera is not found")
+      }
+      return back
+    case .unspecified:
+      throw SoraError.cameraError(
+        reason: "CameraSettings.deviceID is not specified and position is .unspecified")
+    @unknown default:
+      guard let device = CameraVideoCapturer.device(for: position) else {
+        throw SoraError.cameraError(reason: "camera device is not found for position")
+      }
+      return CameraVideoCapturer(device: device)
+    }
   }
 
   /// 指定された設定に最も近い  AVCaptureDevice.Format? を返します。
@@ -872,7 +949,26 @@ public final class CameraVideoCapturer: Sendable {
     return currentDimensions
   }
 
+  /// `flip()` の切り替え先になる `AVCaptureDevice.Position` を返します。
+  ///
+  /// `.front` と `.back` は互いを切り替え先にします。外部カメラなどの `.unspecified` には
+  /// front / back の区別がないため、切り替え先がなく `nil` を返します。
+  internal static func flipTargetPosition(
+    for position: AVCaptureDevice.Position
+  ) -> AVCaptureDevice.Position? {
+    switch position {
+    case .front:
+      return .back
+    case .back:
+      return .front
+    default:
+      return nil
+    }
+  }
+
   /// 引数に指定された capturer を停止し、反対の position を持つ CameraVideoCapturer を起動します。
+  /// 切り替え対象は `.front` / `.back` の内蔵カメラだけです。外部カメラは front / back の区別が
+  /// ないため、エラーを返して切り替えを行いません。
   /// 起動には、接続時に `CameraSettings.resolution` で設定した解像度に近いフォーマットを利用します。
   /// 接続時の解像度が設定されていない場合 (公開 `start` で起動した場合など) は、
   /// 現在のフォーマットの実寸に近いフォーマットを利用します。
@@ -926,6 +1022,18 @@ public final class CameraVideoCapturer: Sendable {
         return
       }
 
+      // 外部カメラ (position が .unspecified) には front / back の区別がないため、
+      // format などを参照する前に切り替え不可としてエラーを返す。
+      guard
+        let targetPosition = CameraVideoCapturer.flipTargetPosition(
+          for: capturer.device.position)
+      else {
+        completionHandler(
+          SoraError.cameraError(
+            reason: "camera flip is not supported for the current camera position"))
+        return
+      }
+
       guard let format = capturer.format else {
         completionHandler(SoraError.cameraError(reason: "format should not be nil"))
         return
@@ -937,10 +1045,12 @@ public final class CameraVideoCapturer: Sendable {
       }
 
       // 反対の position を持つ CameraVideoCapturer を取得します。
-      guard let flip: CameraVideoCapturer = (capturer.device.position == .front ? .back : .front)
-      else {
-        let name = capturer.device.position == .front ? "back" : "front"
-        completionHandler(SoraError.cameraError(reason: "\(name) camera is not found"))
+      let flip: CameraVideoCapturer
+      do {
+        flip = try CameraVideoCapturer.resolveCapturer(
+          deviceID: nil, position: targetPosition)
+      } catch {
+        completionHandler(error)
         return
       }
 
@@ -969,7 +1079,7 @@ public final class CameraVideoCapturer: Sendable {
         completionHandler(
           SoraError.cameraError(
             reason:
-              "CameraVideoCapturer.maxFramerate failed: suitable frameRate is not found"))
+              "CameraVideoCapturer.maxFrameRate failed: suitable frameRate is not found"))
         return
       }
 
@@ -1123,6 +1233,8 @@ public final class CameraVideoCapturer: Sendable {
   /// 引数に指定した device を利用して CameraVideoCapturer を初期化します。
   /// 自動的に初期化される静的プロパティ、 front/back を定義しています。
   /// 上記以外のデバイスを利用したい場合のみ CameraVideoCapturer を生成してください。
+  /// 接続時の外部カメラは `CameraSettings.deviceID` で指定できるため、通常はこの init を
+  /// 直接使う必要はありません。
   public init(device: AVCaptureDevice) {
     self.deviceStorage = CameraDeviceStorage(device: device)
     let delegate = CameraVideoCapturerDelegate()
@@ -1678,7 +1790,25 @@ public struct CameraSettings: CustomStringConvertible, Sendable {
   public var frameRate: Int
 
   /// カメラの位置
+  ///
+  /// `deviceID` が指定された場合は使われません。
   public var position: AVCaptureDevice.Position
+
+  /// 使用するカメラの `AVCaptureDevice.uniqueID`
+  ///
+  /// 指定した場合は `position` より優先されます。外部カメラは `AVCaptureDevice.position` が
+  /// `.unspecified` になるため、 `CameraVideoCapturer.devices` から取得した `uniqueID` を
+  /// ここに指定してください。 iPadOS 17.0 以降 (USB-C 搭載 iPad) で利用できる USB 接続の
+  /// 外部カメラを対象とします。既定値は `nil` です。
+  ///
+  /// 指定した `deviceID` のカメラが見つからない場合は、 `position` にフォールバックせず
+  /// カメラを起動しません。接続経路ではエラーログだけを出力し、ハードミュート解除の経路では
+  /// `SoraError.cameraError` を返します。
+  ///
+  /// 内蔵カメラの `uniqueID` を指定した場合は、 `CameraVideoCapturer.front` / `.back` が返す
+  /// instance とは別の instance が生成されます。起動中の instance は
+  /// `CameraVideoCapturer.current` で参照してください。
+  public var deviceID: String?
 
   /// カメラ起動の有無
   public var isEnabled: Bool
@@ -1694,14 +1824,20 @@ public struct CameraSettings: CustomStringConvertible, Sendable {
   /// - parameter frameRate: フレームレート
   /// - parameter position: 配信開始時のカメラの位置
   /// - parameter isEnabled: カメラの起動の有無
+  /// - parameter deviceID: 使用するカメラの `AVCaptureDevice.uniqueID`。
+  ///   指定した場合は `position` より優先されます。外部カメラは `position` で特定できないため、
+  ///   `CameraVideoCapturer.devices` から取得した `uniqueID` を指定してください。
+  ///   既存の呼び出しとのソース互換を保つため、 `init` の最後に追加しています。
   public init(
     resolution: Resolution = .hd720p, frameRate: Int = 30,
-    position: AVCaptureDevice.Position = .front, isEnabled: Bool = true
+    position: AVCaptureDevice.Position = .front, isEnabled: Bool = true,
+    deviceID: String? = nil
   ) {
     self.resolution = resolution
     self.frameRate = frameRate
     self.position = position
     self.isEnabled = isEnabled
+    self.deviceID = deviceID
   }
 }
 

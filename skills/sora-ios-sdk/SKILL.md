@@ -210,7 +210,7 @@ Sora.setWebRTCLogLevel(.info)
 | `videoEnabled` | `Bool` | 映像の可否 (デフォルト `true`) |
 | `videoCodec` | `VideoCodec` | `.default` (VP9) / `.vp8` / `.vp9` / `.h264` / `.h265` / `.av1` |
 | `videoBitRate` | `Int?` | 映像ビットレート |
-| `cameraSettings` | `CameraSettings` | 解像度・フレームレート・カメラ位置・起動有無 |
+| `cameraSettings` | `CameraSettings` | 解像度・フレームレート・カメラ位置・起動有無・外部カメラの `deviceID` |
 | `initialCameraEnabled` | `Bool` | 接続時のカメラ起動 (デフォルト `true`) |
 | `videoVp9Params` / `videoAv1Params` / `videoH264Params` / `videoH265Params` | `Encodable?` | コーデック固有パラメーター。`videoCodec` と一致するときだけ送信される |
 
@@ -411,7 +411,7 @@ let result = Sora.shared.setAudioMode(.videoChat)
 
 ### カメラ設定
 
-`CameraSettings` で解像度・フレームレート・カメラ位置・起動有無を指定する。
+`CameraSettings` で解像度・フレームレート・カメラ位置・起動有無・`deviceID` を指定する。
 
 ```swift
 config.cameraSettings = CameraSettings(
@@ -420,6 +420,20 @@ config.cameraSettings = CameraSettings(
   position: .front,
   isEnabled: true)
 ```
+
+iPadOS 17.0 以降の USB-C 搭載 iPad では、USB 接続の外部カメラ (UVC) を映像入力として使える。外部カメラは `AVCaptureDevice.position` が `.unspecified` になるため、`position` ではなく `CameraVideoCapturer.devices` から取得した `AVCaptureDevice.uniqueID` を `deviceID` に指定する。`deviceID` を指定した場合は `position` より優先される。`deviceID` に一致するカメラが見つからない場合は、`position` にフォールバックせずカメラを起動しない。接続経路ではエラーログだけを出力し、接続自体は成功して映像が送信されない状態になるため、接続前に `CameraVideoCapturer.devices` で `deviceID` を確認する。ハードミュート解除の経路では `SoraError.cameraError` を返す。
+
+```swift
+// 外部カメラを uniqueID で選ぶ (USB-C 搭載 iPad の iPadOS 17.0 以降)
+// 外部カメラが見つからない場合は既存の設定 (position など) を変更しない
+if #available(iOS 17.0, *) {
+  if let external = CameraVideoCapturer.devices.first(where: { $0.deviceType == .external }) {
+    config.cameraSettings.deviceID = external.uniqueID
+  }
+}
+```
+
+`CameraVideoCapturer.devices` は iPadOS 17.0 以降 (USB-C 搭載 iPad) で外部カメラを含む。外部カメラには front / back の区別がないため、`CameraVideoCapturer.device(for:)` では取得できず、`CameraVideoCapturer.flip(_:completionHandler:)` はエラーを返す。外部カメラを物理的に回転させた場合の回転補正は対象外である。
 
 解像度は `.qvga240p` (320x240) / `.vga480p` (640x480) / `.qhd540p` (960x540) / `.hd720p` (1280x720) / `.hd1080p` (1920x1080) / `.uhd2160p` (3840x2160) / `.uhd3024p` (4032x3024)。
 

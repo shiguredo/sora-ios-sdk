@@ -29,6 +29,12 @@
 - [ADD] ICE candidate の収集失敗時に url / errorCode / errorText / address / port をデバッグログに出力する
   - 既定のログレベル (`info`) では出力されない
   - @t-miya
+- [ADD] iPadOS 17.0 以降の USB-C 搭載 iPad で USB 接続の外部カメラ (UVC) を映像入力として選択できるようにする
+  - `CameraVideoCapturer.devices` に外部カメラを含め、`CameraSettings.deviceID` に `AVCaptureDevice.uniqueID` を指定して接続できるようにする
+  - `deviceID` は `position` より優先し、接続時のカメラ起動と、保存済み capturer がない `setVideoHardMute(false)` の開始で使う
+  - `deviceID` を指定しない場合の front / back の挙動と、iOS 16 以前の挙動は変えない
+  - 外部カメラには front / back の区別がないため、`CameraVideoCapturer.flip(_:completionHandler:)` はエラーを返す
+  - @t-miya
 - [UPDATE] ステレオ設定の維持だけのために保持していた未接続の PeerConnection を削除する
   - m150.7871.3.3 より ADM が Init のたびにステレオ設定を適用するようになっている
   - @t-miya

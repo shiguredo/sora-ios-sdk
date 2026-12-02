@@ -3354,6 +3354,103 @@
           },
           {
             "kind": "Var",
+            "name": "deviceID",
+            "printedName": "deviceID",
+            "children": [
+              {
+                "kind": "TypeNominal",
+                "name": "Optional",
+                "printedName": "Swift.String?",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "String",
+                    "printedName": "Swift.String",
+                    "usr": "s:SS"
+                  }
+                ],
+                "usr": "s:Sq"
+              }
+            ],
+            "declKind": "Var",
+            "usr": "s:4Sora14CameraSettingsV8deviceIDSSSgvp",
+            "mangledName": "$s4Sora14CameraSettingsV8deviceIDSSSgvp",
+            "moduleName": "Sora",
+            "declAttributes": [
+              "HasInitialValue",
+              "HasStorage"
+            ],
+            "hasStorage": true,
+            "accessors": [
+              {
+                "kind": "Accessor",
+                "name": "Get",
+                "printedName": "Get()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Optional",
+                    "printedName": "Swift.String?",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "String",
+                        "printedName": "Swift.String",
+                        "usr": "s:SS"
+                      }
+                    ],
+                    "usr": "s:Sq"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV8deviceIDSSSgvg",
+                "mangledName": "$s4Sora14CameraSettingsV8deviceIDSSSgvg",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "get"
+              },
+              {
+                "kind": "Accessor",
+                "name": "Set",
+                "printedName": "Set()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Void",
+                    "printedName": "()"
+                  },
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Optional",
+                    "printedName": "Swift.String?",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "String",
+                        "printedName": "Swift.String",
+                        "usr": "s:SS"
+                      }
+                    ],
+                    "usr": "s:Sq"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV8deviceIDSSSgvs",
+                "mangledName": "$s4Sora14CameraSettingsV8deviceIDSSSgvs",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "set"
+              }
+            ]
+          },
+          {
+            "kind": "Var",
             "name": "isEnabled",
             "printedName": "isEnabled",
             "children": [
@@ -3464,7 +3561,7 @@
           {
             "kind": "Constructor",
             "name": "init",
-            "printedName": "init(resolution:frameRate:position:isEnabled:)",
+            "printedName": "init(resolution:frameRate:position:isEnabled:deviceID:)",
             "children": [
               {
                 "kind": "TypeNominal",
@@ -3499,11 +3596,26 @@
                 "printedName": "Swift.Bool",
                 "hasDefaultArg": true,
                 "usr": "s:Sb"
+              },
+              {
+                "kind": "TypeNominal",
+                "name": "Optional",
+                "printedName": "Swift.String?",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "String",
+                    "printedName": "Swift.String",
+                    "usr": "s:SS"
+                  }
+                ],
+                "hasDefaultArg": true,
+                "usr": "s:Sq"
               }
             ],
             "declKind": "Constructor",
-            "usr": "s:4Sora14CameraSettingsV10resolution9frameRate8position9isEnabledA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbtcfc",
-            "mangledName": "$s4Sora14CameraSettingsV10resolution9frameRate8position9isEnabledA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbtcfc",
+            "usr": "s:4Sora14CameraSettingsV10resolution9frameRate8position9isEnabled8deviceIDA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbSSSgtcfc",
+            "mangledName": "$s4Sora14CameraSettingsV10resolution9frameRate8position9isEnabled8deviceIDA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbSSSgtcfc",
             "moduleName": "Sora",
             "init_kind": "Designated"
           }
