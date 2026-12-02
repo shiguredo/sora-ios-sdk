@@ -77,3 +77,21 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` に `CameraSettings.deviceID` と `init` の引数追加を反映し、 `CHANGES.md` の `## develop` に [ADD] を追記した。
 
 外部カメラの列挙・選択・送信・ハードミュート・`flip` のエラーは Simulator では確認できないため、 iPadOS 17.0 以降の iPad と USB 外部カメラでの実機確認が必要である。 本対応ではシミュレータでのビルドと全テスト、および Xcode 27.0 で生成した公開 API dump と baseline の `CameraSettings` ノードの一致までを確認した。 公式環境 (Xcode 26.6 / iphoneos26.5) での `make api-check-fresh` は CI の `swift6-consumer` job で確認する。
+
+## 実機確認
+
+- 端末: iPad Air (第 5 世代) / iPadOS 27.2.1
+- 外部カメラ: ELECOM 2MP Webcam (UVC、 `AVCaptureDevice.DeviceType.external`)
+- 確認日: 2026-12-02
+- 確認内容:
+  - `CameraVideoCapturer.devices` に外部カメラが含まれること
+  - 外部カメラの `uniqueID` を `CameraSettings.deviceID` に指定し、 `position` より優先して同じデバイスが解決されること
+  - 外部カメラで `start` / `stop` が成功し、 `isRunning` と `current` が正しく更新されること
+  - 外部カメラでフレームが生成されること
+  - 外部カメラで `flip` が `SoraError.cameraError` を返すこと
+  - `MediaChannel.setVideoHardMute(true)` で外部カメラが停止し、 `setVideoHardMute(false)` で再開すること
+  - `deviceID` 未指定の内蔵カメラで front から back への `flip` が成功すること
+- 未確認:
+  - Sora サーバーへの実接続と映像送信 (シグナリング先の資格情報が無いため)
+  - iOS 16 以前の実機または Simulator (iOS 16 ランタイムが無いため)
+  - 外部カメラの抜線・再接続 (本 issue の範囲外)
