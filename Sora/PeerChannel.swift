@@ -1266,62 +1266,70 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
     let resolution = snapshot.cameraSettings.resolution
     let frameRateSetting = snapshot.cameraSettings.frameRate
 
+    // deviceID が指定されている場合は position より優先し、外部カメラを uniqueID で選択する。
+    // 解決とフォーマット決定は予約より先に行い、失敗時に既存の current と予約を変更しない。
+    let capturer: CameraVideoCapturer
+    do {
+      capturer = try CameraVideoCapturer.resolveCapturer(
+        deviceID: deviceID, position: position)
+    } catch {
+      Logger.error(
+        type: .peerChannel,
+        message: "failed to initialize camera: \(error.localizedDescription)")
+      return
+    }
+
+    // デバイスに対応したフォーマットとフレームレートを取得する
+    guard
+      let format = CameraVideoCapturer.format(
+        width: resolution.width,
+        height: resolution.height,
+        for: capturer.device,
+        frameRate: frameRateSetting)
+    else {
+      Logger.error(
+        type: .peerChannel,
+        message:
+          "CameraVideoCapturer.format failed: suitable format is not found")
+      return
+    }
+
+    guard
+      let frameRate = CameraVideoCapturer.maxFrameRate(
+        frameRateSetting, for: format)
+    else {
+      Logger.error(
+        type: .peerChannel,
+        message:
+          "CameraVideoCapturer.maxFrameRate failed: suitable frame rate is not found")
+      return
+    }
+
+    // カメラ開始予約は enqueue の前に取得する。キュー待ちの間に startScreenCapture が
+    // beginScreen しても cameraInUse で失敗し、初期カメラが画面共有に負けない。
+    let reservation: VideoSourceCoordinator.Reservation
+    guard
+      let startedReservation = videoSourceCoordinator.beginCamera(
+        stream: stream)
+    else {
+      Logger.error(
+        type: .peerChannel,
+        message: "camera capture cannot start while screen capture is reserved")
+      return
+    }
+    reservation = startedReservation
+
     let cameraCaptureCoordinator = cameraCaptureCoordinator
     let cameraCaptureOwnership = cameraCaptureOwnership
     let videoSourceCoordinator = videoSourceCoordinator
+    let formatBox = CameraCaptureFormatBox(format: format)
     let senderStream = SenderStreamBox(stream: stream)
     cameraCaptureCoordinator.enqueue {
       guard cameraCaptureCoordinator.isAvailable else {
+        _ = videoSourceCoordinator.completeCamera(reservation, active: false)
         Logger.error(
           type: .peerChannel,
           message: "camera capture is quarantined after a cleanup failure")
-        return
-      }
-
-      // deviceID が指定されている場合は position より優先し、外部カメラを uniqueID で選択する。
-      // キュー待ちの間に外部カメラが抜線された場合に備え、直列化区間へ入ってから解決する。
-      // 見つからない場合は従来の front / back 未検出と同じく、カメラを起動せずにエラーログを出す。
-      let capturer: CameraVideoCapturer
-      do {
-        capturer = try CameraVideoCapturer.resolveCapturer(
-          deviceID: deviceID, position: position)
-      } catch {
-        Logger.error(
-          type: .peerChannel,
-          message: "failed to initialize camera: \(error.localizedDescription)")
-        return
-      }
-
-      // デバイスに対応したフォーマットとフレームレートを取得する
-      guard
-        let format = CameraVideoCapturer.format(
-          width: resolution.width,
-          height: resolution.height,
-          for: capturer.device,
-          frameRate: frameRateSetting)
-      else {
-        Logger.error(
-          type: .peerChannel,
-          message:
-            "CameraVideoCapturer.format failed: suitable format is not found")
-        return
-      }
-
-      guard
-        let frameRate = CameraVideoCapturer.maxFrameRate(
-          frameRateSetting, for: format)
-      else {
-        Logger.error(
-          type: .peerChannel,
-          message:
-            "CameraVideoCapturer.maxFrameRate failed: suitable frame rate is not found")
-        return
-      }
-
-      // 開始予約は、カメラの解決に失敗したときに既存の current と予約を壊さないよう、
-      // 解決とフォーマット決定の後に取得する。
-      guard let reservation = videoSourceCoordinator.beginCamera(stream: senderStream.stream) else {
-        Logger.error(type: .peerChannel, message: "failed to reserve camera capture")
         return
       }
 
@@ -1331,6 +1339,11 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
       }
 
       if let current = CameraVideoCapturer.current {
+        // current の読み取りから停止処理までの間に切断された場合は、
+        // 隔離を残さないよう、ここでも予約の有効性を確認する。
+        guard videoSourceCoordinator.isValid(reservation) else {
+          return
+        }
         guard current.isRunning else {
           _ = videoSourceCoordinator.completeCamera(reservation, active: false)
           cameraCaptureCoordinator.quarantine(capturerID: current.id)
@@ -1379,7 +1392,7 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
       }
 
       if let error = await capturer.startForSDK(
-        format: format,
+        format: formatBox.format,
         frameRate: frameRate,
         senderStream: senderStream,
         targetResolution: resolution)

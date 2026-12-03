@@ -70,7 +70,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - `CameraVideoCapturer.devices` に、 iPadOS 17.0 以降 (USB-C 搭載 iPad) の外部カメラを `AVCaptureDevice.DiscoverySession` で追加し、 `uniqueID` の重複を除いて返すようにした。
 - `CameraSettings.deviceID` と `CameraSettingsSnapshot.deviceID` を追加した。 `deviceID` は `position` より優先し、外部カメラは `AVCaptureDevice.uniqueID` で選択する。指定した `deviceID` が見つからない場合は `position` にフォールバックせず、接続経路ではエラーログのみを出力し、ハードミュート解除の経路では `SoraError.cameraError` を返す。
 - `CameraVideoCapturer.resolveCapturer(deviceID:position:)` を追加し、接続時、ハードミュート解除時、 `flip` の切り替え先解決で共通利用するようにした。
-- `PeerChannel.initializeCameraVideoCapture` では、カメラ操作の直列化区間内で `deviceID` を解決し、解決に失敗した場合は既存の current と予約を変更せずにカメラを起動しないようにした。
+- `PeerChannel.initializeCameraVideoCapture` では、カメラ操作の直列化区間に入る前に `deviceID` を解決してカメラ開始予約を取得し、キュー待ちの間に `startScreenCapture` が画面共有の予約を取得できないようにした。解決とフォーマット決定に失敗した場合は、予約を取得する前に処理を終えるため、既存の current と予約を変更しない。
 - `CameraVideoCapturer.flip(_:completionHandler:)` は `position` が `.front` / `.back` 以外 (外部カメラ) の場合に `SoraError.cameraError` を返すようにした。
 - `CameraVideoCapturer.devices` / `device(for:)` / `CameraSettings.deviceID` / `CameraSettings.position` / `flip` の doc コメントと、 `skills/sora-ios-sdk/SKILL.md` のカメラ設定の説明を更新した。
 - `SoraTests/CameraSettingsTests.swift` を追加し、 `deviceID` の既定値・設定・取得と `CameraSettingsSnapshot` の写し取りを検証した。 `SoraTests/CameraVideoCapturerTests.swift` に flip の切り替え先、 capturer 解決の失敗経路、実機用の deviceID 優先・外部カメラ列挙のテストを追加した。 `SoraTests/ConnectionConfigurationSnapshotTests.swift` に接続時設定の凍結確認を追加した。
