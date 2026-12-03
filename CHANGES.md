@@ -19,6 +19,10 @@
   - `finish()` の後は `Sora` の生成 (`Sora.shared` の初回アクセスを含む)、`connect(configuration:webRTCConfiguration:handler:)`、`setWebRTCLogLevel(_:)` を呼ぶと停止する
   - `Sora.finish()` を明示的に呼んで SDK の終了処理を行っているアプリは、すべての接続の完了を待ち、`finish()` 後に `Sora` を再利用しないよう対応が必要
   - @t-miya
+- [CHANGE] `CameraVideoCapturer.flip(_:completionHandler:)` が front / back 以外のカメラでエラーを返すようにする
+  - 外部カメラなど `AVCaptureDevice.position` が `.unspecified` の capturer が対象
+  - iOS / iPadOS の内蔵カメラ (`.front` / `.back`) の flip には影響しない
+  - @t-miya
 - [ADD] 切断クリーンアップのタイムアウト (`Configuration.disconnectCleanupTimeout`) と `SoraError.disconnectCleanupTimeout` を追加する
   - 切断要求が SDK 内部の切断処理に引き渡されないまま既定 30 秒を超えた場合に強制切断し、`onDisconnect` に `.error(SoraError.disconnectCleanupTimeout(original:))` を通知する
   - 接続試行中にタイムアウトした場合は `onConnect` にも同じエラーを通知する
@@ -28,6 +32,11 @@
   - @t-miya
 - [ADD] ICE candidate の収集失敗時に url / errorCode / errorText / address / port をデバッグログに出力する
   - 既定のログレベル (`info`) では出力されない
+  - @t-miya
+- [ADD] iPadOS 17.0 以降の USB-C 搭載 iPad で USB 接続の外部カメラ (UVC) を映像入力として選択できるようにする
+  - `CameraVideoCapturer.devices` に外部カメラを含め、`CameraSettings.deviceID` に `AVCaptureDevice.uniqueID` を指定して接続できるようにする
+  - `deviceID` は `position` より優先し、接続時のカメラ起動と、保存済み capturer がない `setVideoHardMute(false)` の開始で使う
+  - `deviceID` を指定しない場合の front / back の接続挙動は変えない
   - @t-miya
 - [UPDATE] ステレオ設定の維持だけのために保持していた未接続の PeerConnection を削除する
   - m150.7871.3.3 より ADM が Init のたびにステレオ設定を適用するようになっている

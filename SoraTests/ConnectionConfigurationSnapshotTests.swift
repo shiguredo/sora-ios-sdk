@@ -630,7 +630,8 @@ final class ConnectionConfigurationSnapshotTests: XCTestCase {
   func testCameraSettingsAreFrozen() throws {
     var configuration = makeConfiguration()
     configuration.cameraSettings = CameraSettings(
-      resolution: .hd1080p, frameRate: 15, position: .back, isEnabled: false)
+      resolution: .hd1080p, frameRate: 15, position: .back, isEnabled: false,
+      deviceID: "external-camera")
 
     let snapshot = try ConnectionConfigurationSnapshot(configuration: configuration)
 
@@ -642,6 +643,7 @@ final class ConnectionConfigurationSnapshotTests: XCTestCase {
     XCTAssertEqual(snapshot.cameraSettings.resolution.height, 1080)
     XCTAssertEqual(snapshot.cameraSettings.frameRate, 15)
     XCTAssertEqual(snapshot.cameraSettings.position, .back)
+    XCTAssertEqual(snapshot.cameraSettings.deviceID, "external-camera")
   }
 
   /// ICEServerInfo からの変換が TURN-TLS の検証ポリシーを写し取ることを確認する

@@ -31,6 +31,8 @@ Please read https://github.com/shiguredo/oss before use.
 - フロント / リアカメラ切り替えとキャプチャフォーマット変更に対応
 - 各種カメラ設定を利用できる
   - 解像度・フレームレート・フロントカメラ優先
+- iPadOS 17.0 以降の USB-C 搭載 iPad で、USB 接続の外部カメラ (UVC) を映像入力として利用できる
+  - `CameraSettings.deviceID` に `AVCaptureDevice.uniqueID` を指定して選択する
 - 受信した音声データを PCM 形式で取得できる
 - ステレオ音声出力に対応
 

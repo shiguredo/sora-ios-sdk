@@ -1,7 +1,7 @@
 # iPad の外部 USB カメラに対応する
 
 - Created: 2026-09-10
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-02
 - Branch: feature/add-ipad-external-camera
 - Polished: 2026-12-02
 - Reporter: @miosakuma
@@ -33,7 +33,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - 外部カメラは物理的に回転させられるため、回転補正に `AVCaptureDevice.RotationCoordinator` などが必要になる可能性がある。 本 issue では外部カメラの選択と送信までを対応し、回転補正は実機確認の結果に応じて別 issue で扱う。
 - カメラ以外の映像入力ソースの抽象化 (0053) とは別に、既存の `CameraVideoCapturer` の枠組みで外部カメラを扱う。
 - 公開 API の doc コメントと `skills/sora-ios-sdk/SKILL.md` のカメラ設定の説明に、外部カメラは iOS / iPadOS 17.0 以降で利用できることと `deviceID` の指定方法を追記する。 対象は `CameraVideoCapturer.devices` (外部カメラを含む一覧であること) 、 `CameraVideoCapturer.device(for:)` (`.front` / `.back` のみを対象とし、外部カメラは `devices` から `uniqueID` で検索すること) 、 `CameraSettings.deviceID` (プロパティと `init` の引数。`AVCaptureDevice.uniqueID`、`position` より優先、iOS / iPadOS 17.0 以降の外部カメラ向け) 、 `CameraSettings.position` (`deviceID` が指定された場合は使われないこと) 、 `CameraVideoCapturer.flip` (`.front` / `.back` 以外はエラー) の doc コメントとする。 sora-ios-sdk-doc の `camera.rst` は別リポジトリのため、本 issue の PR では更新せず、別途追記する。
-- `CHANGES.md` に ADD として記載する。
+- `CHANGES.md` に ADD と CHANGE を記載する。
 
 ## テスト方針
 
@@ -52,7 +52,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - `CameraVideoCapturer.devices` / `CameraVideoCapturer.device(for:)` / `CameraSettings.deviceID` / `CameraSettings.position` / `CameraVideoCapturer.flip` の公開 API の doc コメントを更新すること。
 - `skills/sora-ios-sdk/SKILL.md` のカメラ設定の説明に `deviceID` と iOS / iPadOS 17.0 以降の制約が記載されていること。
 - 公開 API の追加 ( `CameraSettings.deviceID` ) に伴い、 `make api-baseline` で `TestConsumers/Swift6Consumer/ApiBaseline/` を再生成し、 `make api-check-fresh` が通ること (CODEBASE.md の運用に従う)。
-- `CHANGES.md` に追加を記載すること。
+- `CHANGES.md` に CHANGE と ADD を記載すること。
 
 ## 変更対象ファイル
 
@@ -66,3 +66,38 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - 別リポジトリ: `sora-ios-sdk-doc` の `camera.rst` に外部カメラと `deviceID` の説明を別途追記する (本 issue の PR には含めない)。
 
 ## 解決方法
+
+- `CameraVideoCapturer.devices` に、 iPadOS 17.0 以降 (USB-C 搭載 iPad) の外部カメラを `AVCaptureDevice.DiscoverySession` で追加し、 `uniqueID` の重複を除いて返すようにした。
+- `CameraSettings.deviceID` と `CameraSettingsSnapshot.deviceID` を追加した。 `deviceID` は `position` より優先し、外部カメラは `AVCaptureDevice.uniqueID` で選択する。指定した `deviceID` が見つからない場合は `position` にフォールバックせず、接続経路ではエラーログのみを出力し、ハードミュート解除の経路では `SoraError.cameraError` を返す。
+- `CameraVideoCapturer.resolveCapturer(deviceID:position:)` を追加し、接続時、ハードミュート解除時、 `flip` の切り替え先解決で共通利用するようにした。
+- `PeerChannel.initializeCameraVideoCapture` では、カメラ操作の直列化区間に入る前に `deviceID` を解決してカメラ開始予約を取得し、キュー待ちの間に `startScreenCapture` が画面共有の予約を取得できないようにした。解決とフォーマット決定に失敗した場合は、予約を取得する前に処理を終えるため、既存の current と予約を変更しない。
+- `CameraVideoCapturer.flip(_:completionHandler:)` は `position` が `.front` / `.back` 以外 (外部カメラ) の場合に `SoraError.cameraError` を返すようにした。
+- `CameraVideoCapturer.devices` / `device(for:)` / `CameraSettings.deviceID` / `CameraSettings.position` / `flip` の doc コメントと、 `skills/sora-ios-sdk/SKILL.md` のカメラ設定の説明を更新した。
+- `SoraTests/CameraSettingsTests.swift` を追加し、 `deviceID` の既定値・設定・取得と `CameraSettingsSnapshot` の写し取りを検証した。 `SoraTests/CameraVideoCapturerTests.swift` に flip の切り替え先、 capturer 解決の失敗経路、実機用の deviceID 優先・外部カメラ列挙のテストを追加した。 `SoraTests/ConnectionConfigurationSnapshotTests.swift` に接続時設定の凍結確認を追加した。
+- `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` に `CameraSettings.deviceID` と `init` の引数追加を反映し、 `CHANGES.md` の `## develop` に [ADD] と [CHANGE] を追記した。
+
+外部カメラの列挙・選択・送信・ハードミュート・`flip` のエラーは Simulator では確認できないため、 iPadOS 17.0 以降の iPad と USB 外部カメラでの実機確認が必要である。 本対応ではシミュレータでのビルドと全テスト、 Xcode 27.0 で生成した公開 API dump と baseline の `CameraSettings` ノードの一致、公式環境 (Xcode 26.6 / iphoneos26.5) での `make api-baseline` の差分なしと `make api-check-fresh` の成功までを確認した。
+
+## 実機確認
+
+- 端末: iPad Air (第 5 世代) / iPadOS 27.2.1
+- 外部カメラ: ELECOM 2MP Webcam (UVC、 `AVCaptureDevice.DeviceType.external`)
+- 確認日: 2026-12-02, 2026-12-03
+- 確認内容:
+  - `CameraVideoCapturer.devices` に外部カメラが含まれること
+  - 外部カメラの `uniqueID` を `CameraSettings.deviceID` に指定し、 `position` より優先して同じデバイスが解決されること
+  - 外部カメラで `start` / `stop` が成功し、 `isRunning` と `current` が正しく更新されること
+  - 外部カメラでフレームが生成されること
+  - 外部カメラで `flip` が `SoraError.cameraError` を返すこと
+  - `MediaChannel.setVideoHardMute(true)` で外部カメラが停止し、 `setVideoHardMute(false)` で再開すること
+  - `initialCameraEnabled = false` で接続し、カメラ未起動から `setVideoHardMute(true)` → `setVideoHardMute(false)` を呼ぶと、 `CameraSettings.deviceID` の外部カメラが開始され、 `CameraVideoCapturer.current` の uniqueID が一致して `isRunning` が true になること
+  - `deviceID` 未指定の内蔵カメラで front から back への `flip` が成功すること
+  - quickstart から Sora サーバーに接続し、外部カメラの映像がリモートで受信されること
+- 注意:
+  - Xcode 27 の Device Hub で実機画面を表示している間は、 Device Hub がカメラとマイクを占有するため、 アプリはカメラ映像を取得できない。 iPad の Camera アプリも黒くなる。 実機確認は Device Hub の画面表示を閉じ、 iPad 上でアプリを直接起動して行う。
+  - 外部カメラと前面カメラの両方で maxY=16 の黒一色フレームが発生し、 luma テストが失敗した。 iPad の再起動後に外部カメラの映像がリモートで受信できることを確認した。
+  - quickstart ではリモート映像が受信できてもローカルプレビューが表示されないことがあった。 送信ストリームのレンダラー設定タイミングによる quickstart 側の問題で、 外部カメラの送信経路とは別である。
+  - 参考: [Interacting with your app in Device Hub](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-device-hub#Handle-camera-and-microphone-access-conflicts-on-physical-devices)
+- 未確認:
+  - iOS 16 以前の実機または Simulator (iOS 16 ランタイムが無いため)
+  - 外部カメラの抜線・再接続 (本 issue の範囲外)

@@ -2683,8 +2683,9 @@ public final class MediaChannel {
 
   /// MediaChannel の接続中に映像をハードミュート有効化 / 無効化します
   ///
-  /// 端末カメラ利用が有効になっている必要があります
-  /// 外部入力や別キャプチャ経路には対応していません
+  /// `CameraSettings.isEnabled` が `true` である必要があります
+  /// `CameraSettings.deviceID` で選択した外部カメラは対象です
+  /// カメラ以外の外部入力や別キャプチャ経路には対応していません
   ///
   /// 内部で Actor により、操作を排他実行します。
   /// 同時に呼び出された場合は Actor 側で `SoraError.mediaChannelError` がスローされます
@@ -2731,7 +2732,7 @@ public final class MediaChannel {
     }
 
     // 接続設定でカメラ利用が有効になっているか
-    // 端末カメラではなく別ソース（外部入力や別キャプチャ経路）の場合は false になることがあり、機能としては未対応
+    // CameraSettings.deviceID で選択した外部カメラは対象だが、カメラ以外の別ソースには未対応
     guard configuration.cameraSettings.isEnabled else {
       throw SoraError.mediaChannelError(reason: "cameraSettings.isEnabled is false")
     }
