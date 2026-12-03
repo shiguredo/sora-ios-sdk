@@ -76,7 +76,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - `SoraTests/CameraSettingsTests.swift` を追加し、 `deviceID` の既定値・設定・取得と `CameraSettingsSnapshot` の写し取りを検証した。 `SoraTests/CameraVideoCapturerTests.swift` に flip の切り替え先、 capturer 解決の失敗経路、実機用の deviceID 優先・外部カメラ列挙のテストを追加した。 `SoraTests/ConnectionConfigurationSnapshotTests.swift` に接続時設定の凍結確認を追加した。
 - `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` に `CameraSettings.deviceID` と `init` の引数追加を反映し、 `CHANGES.md` の `## develop` に [ADD] を追記した。
 
-外部カメラの列挙・選択・送信・ハードミュート・`flip` のエラーは Simulator では確認できないため、 iPadOS 17.0 以降の iPad と USB 外部カメラでの実機確認が必要である。 本対応ではシミュレータでのビルドと全テスト、および Xcode 27.0 で生成した公開 API dump と baseline の `CameraSettings` ノードの一致までを確認した。 公式環境 (Xcode 26.6 / iphoneos26.5) での `make api-check-fresh` は CI の `swift6-consumer` job で確認する。
+外部カメラの列挙・選択・送信・ハードミュート・`flip` のエラーは Simulator では確認できないため、 iPadOS 17.0 以降の iPad と USB 外部カメラでの実機確認が必要である。 本対応ではシミュレータでのビルドと全テスト、 Xcode 27.0 で生成した公開 API dump と baseline の `CameraSettings` ノードの一致、公式環境 (Xcode 26.6 / iphoneos26.5) での `make api-baseline` の差分なしと `make api-check-fresh` の成功までを確認した。
 
 ## 実機確認
 
