@@ -92,10 +92,12 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
   - `MediaChannel.setVideoHardMute(true)` で外部カメラが停止し、 `setVideoHardMute(false)` で再開すること
   - `initialCameraEnabled = false` で接続し、カメラ未起動から `setVideoHardMute(true)` → `setVideoHardMute(false)` を呼ぶと、 `CameraSettings.deviceID` の外部カメラが開始され、 `CameraVideoCapturer.current` の uniqueID が一致して `isRunning` が true になること
   - `deviceID` 未指定の内蔵カメラで front から back への `flip` が成功すること
+  - quickstart から Sora サーバーに接続し、外部カメラの映像がリモートで受信されること
 - 注意:
   - Xcode 27 の Device Hub で実機画面を表示している間は、 Device Hub がカメラとマイクを占有するため、 アプリはカメラ映像を取得できない。 iPad の Camera アプリも黒くなる。 実機確認は Device Hub の画面表示を閉じ、 iPad 上でアプリを直接起動して行う。
+  - 外部カメラと前面カメラの両方で maxY=16 の黒一色フレームが発生し、 luma テストが失敗した。 iPad の再起動後に外部カメラの映像がリモートで受信できることを確認した。
+  - quickstart ではリモート映像が受信できてもローカルプレビューが表示されないことがあった。 送信ストリームのレンダラー設定タイミングによる quickstart 側の問題で、 外部カメラの送信経路とは別である。
   - 参考: [Interacting with your app in Device Hub](https://developer.apple.com/documentation/xcode/interacting-with-your-app-in-device-hub#Handle-camera-and-microphone-access-conflicts-on-physical-devices)
 - 未確認:
-  - Sora サーバーへの実接続と映像送信 (シグナリング先の資格情報が無いため)
   - iOS 16 以前の実機または Simulator (iOS 16 ランタイムが無いため)
   - 外部カメラの抜線・再接続 (本 issue の範囲外)
