@@ -33,7 +33,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - 外部カメラは物理的に回転させられるため、回転補正に `AVCaptureDevice.RotationCoordinator` などが必要になる可能性がある。 本 issue では外部カメラの選択と送信までを対応し、回転補正は実機確認の結果に応じて別 issue で扱う。
 - カメラ以外の映像入力ソースの抽象化 (0053) とは別に、既存の `CameraVideoCapturer` の枠組みで外部カメラを扱う。
 - 公開 API の doc コメントと `skills/sora-ios-sdk/SKILL.md` のカメラ設定の説明に、外部カメラは iOS / iPadOS 17.0 以降で利用できることと `deviceID` の指定方法を追記する。 対象は `CameraVideoCapturer.devices` (外部カメラを含む一覧であること) 、 `CameraVideoCapturer.device(for:)` (`.front` / `.back` のみを対象とし、外部カメラは `devices` から `uniqueID` で検索すること) 、 `CameraSettings.deviceID` (プロパティと `init` の引数。`AVCaptureDevice.uniqueID`、`position` より優先、iOS / iPadOS 17.0 以降の外部カメラ向け) 、 `CameraSettings.position` (`deviceID` が指定された場合は使われないこと) 、 `CameraVideoCapturer.flip` (`.front` / `.back` 以外はエラー) の doc コメントとする。 sora-ios-sdk-doc の `camera.rst` は別リポジトリのため、本 issue の PR では更新せず、別途追記する。
-- `CHANGES.md` に ADD として記載する。
+- `CHANGES.md` に ADD と CHANGE を記載する。
 
 ## テスト方針
 
@@ -52,7 +52,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - `CameraVideoCapturer.devices` / `CameraVideoCapturer.device(for:)` / `CameraSettings.deviceID` / `CameraSettings.position` / `CameraVideoCapturer.flip` の公開 API の doc コメントを更新すること。
 - `skills/sora-ios-sdk/SKILL.md` のカメラ設定の説明に `deviceID` と iOS / iPadOS 17.0 以降の制約が記載されていること。
 - 公開 API の追加 ( `CameraSettings.deviceID` ) に伴い、 `make api-baseline` で `TestConsumers/Swift6Consumer/ApiBaseline/` を再生成し、 `make api-check-fresh` が通ること (CODEBASE.md の運用に従う)。
-- `CHANGES.md` に追加を記載すること。
+- `CHANGES.md` に CHANGE と ADD を記載すること。
 
 ## 変更対象ファイル
 
@@ -74,7 +74,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 - `CameraVideoCapturer.flip(_:completionHandler:)` は `position` が `.front` / `.back` 以外 (外部カメラ) の場合に `SoraError.cameraError` を返すようにした。
 - `CameraVideoCapturer.devices` / `device(for:)` / `CameraSettings.deviceID` / `CameraSettings.position` / `flip` の doc コメントと、 `skills/sora-ios-sdk/SKILL.md` のカメラ設定の説明を更新した。
 - `SoraTests/CameraSettingsTests.swift` を追加し、 `deviceID` の既定値・設定・取得と `CameraSettingsSnapshot` の写し取りを検証した。 `SoraTests/CameraVideoCapturerTests.swift` に flip の切り替え先、 capturer 解決の失敗経路、実機用の deviceID 優先・外部カメラ列挙のテストを追加した。 `SoraTests/ConnectionConfigurationSnapshotTests.swift` に接続時設定の凍結確認を追加した。
-- `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` に `CameraSettings.deviceID` と `init` の引数追加を反映し、 `CHANGES.md` の `## develop` に [ADD] を追記した。
+- `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` に `CameraSettings.deviceID` と `init` の引数追加を反映し、 `CHANGES.md` の `## develop` に [ADD] と [CHANGE] を追記した。
 
 外部カメラの列挙・選択・送信・ハードミュート・`flip` のエラーは Simulator では確認できないため、 iPadOS 17.0 以降の iPad と USB 外部カメラでの実機確認が必要である。 本対応ではシミュレータでのビルドと全テスト、 Xcode 27.0 で生成した公開 API dump と baseline の `CameraSettings` ノードの一致、公式環境 (Xcode 26.6 / iphoneos26.5) での `make api-baseline` の差分なしと `make api-check-fresh` の成功までを確認した。
 
