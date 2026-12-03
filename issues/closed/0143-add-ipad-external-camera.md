@@ -82,7 +82,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
 
 - 端末: iPad Air (第 5 世代) / iPadOS 27.2.1
 - 外部カメラ: ELECOM 2MP Webcam (UVC、 `AVCaptureDevice.DeviceType.external`)
-- 確認日: 2026-12-02
+- 確認日: 2026-12-02, 2026-12-03
 - 確認内容:
   - `CameraVideoCapturer.devices` に外部カメラが含まれること
   - 外部カメラの `uniqueID` を `CameraSettings.deviceID` に指定し、 `position` より優先して同じデバイスが解決されること
@@ -90,6 +90,7 @@ iPadOS 17.0 以降の iPad では USB 接続の UVC 外部カメラが利用で�
   - 外部カメラでフレームが生成されること
   - 外部カメラで `flip` が `SoraError.cameraError` を返すこと
   - `MediaChannel.setVideoHardMute(true)` で外部カメラが停止し、 `setVideoHardMute(false)` で再開すること
+  - `initialCameraEnabled = false` で接続し、カメラ未起動から `setVideoHardMute(true)` → `setVideoHardMute(false)` を呼ぶと、 `CameraSettings.deviceID` の外部カメラが開始され、 `CameraVideoCapturer.current` の uniqueID が一致して `isRunning` が true になること
   - `deviceID` 未指定の内蔵カメラで front から back への `flip` が成功すること
 - 未確認:
   - Sora サーバーへの実接続と映像送信 (シグナリング先の資格情報が無いため)
