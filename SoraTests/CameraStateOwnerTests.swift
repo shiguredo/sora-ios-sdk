@@ -26,8 +26,8 @@ private final class CapturerCollector: @unchecked Sendable {
 /// CameraStateOwner のユニットテスト
 ///
 /// 実カメラを必要としない範囲 (generation の採番と直列化、snapshot の publish、
-/// stream の compare-and-swap、目標解像度の保持と破棄、capturer の解放、隔離の判定) を
-/// device 非依存で検証します。
+/// stream と変換設定の compare-and-swap、目標解像度・変換設定の保持と破棄、
+/// capturer の解放、隔離の判定) を device 非依存で検証します。
 /// 実 instance を伴う検証はカメラがある環境でのみ実行し (Simulator では skip)、
 /// 手動でしか確認できない項目は実機で確認します。
 final class CameraStateOwnerTests: XCTestCase {
@@ -256,15 +256,23 @@ final class CameraStateOwnerTests: XCTestCase {
     let id = CameraCapturerID()
     let otherID = CameraCapturerID()
     let (stream, _) = try makeStreams()
+    let videoFit = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 720, height: 1280, fitMode: .contain))
+    let otherVideoFit = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 1280, height: 720, fitMode: .cover))
     owner.setStream(stream, id: id)
     owner.setTargetResolution(.hd1080p, id: id)
     owner.setTargetResolution(.hd720p, id: otherID)
+    owner.setVideoFitSettings(videoFit, id: id)
+    owner.setVideoFitSettings(otherVideoFit, id: otherID)
     _ = owner.handle(.startRequested(id: id, generation: 1))
     _ = owner.handle(.startCompleted(id: id, generation: 1, success: true))
     _ = owner.handle(.formatResolved(id: id, frameRate: 30, generation: 1))
 
     XCTAssertEqual(
       owner.targetResolution(id: id), .hd1080p, "解放前は目標解像度が保持されていること")
+    XCTAssertEqual(
+      owner.videoFitSettings(id: id), videoFit, "解放前は変換設定が保持されていること")
 
     owner.release(id: id)
     // release は eventQueue へ非同期に投入する。同じ serial queue の同期処理は FIFO で
@@ -275,8 +283,12 @@ final class CameraStateOwnerTests: XCTestCase {
     XCTAssertNil(owner.stream(id: id), "資源テーブルの stream を破棄すること")
     XCTAssertNil(owner.frameRate(id: id), "frameRates を破棄すること")
     XCTAssertNil(owner.targetResolution(id: id), "資源テーブルの目標解像度を破棄すること")
+    XCTAssertNil(owner.videoFitSettings(id: id), "資源テーブルの変換設定を破棄すること")
     XCTAssertEqual(
       owner.targetResolution(id: otherID), .hd720p, "他の capturer の目標解像度は破棄しないこと")
+    XCTAssertEqual(
+      owner.videoFitSettings(id: otherID), otherVideoFit,
+      "他の capturer の変換設定は破棄しないこと")
     XCTAssertFalse(owner.isRunning(id: id), "動作中から外れること")
     XCTAssertNil(owner.snapshot.activeCapturerID, "active を解除すること")
   }
@@ -308,6 +320,80 @@ final class CameraStateOwnerTests: XCTestCase {
     XCTAssertEqual(
       owner.targetResolution(id: second), .hd720p,
       "他の capturer の目標解像度は変化しないこと")
+  }
+
+  // MARK: - 変換設定
+
+  /// 変換設定が capturer ID ごとに保持されることを確認する
+  func testVideoFitSettingsAreScopedByCapturerID() throws {
+    let owner = makeOwner()
+    let first = CameraCapturerID()
+    let second = CameraCapturerID()
+    let firstSettings = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 720, height: 1280, fitMode: .contain))
+    let secondSettings = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 1280, height: 720, fitMode: .cover))
+
+    XCTAssertNil(owner.videoFitSettings(id: first), "未設定の変換設定は nil であること")
+    XCTAssertNil(owner.videoFitSettings(id: second), "未設定の変換設定は nil であること")
+
+    owner.setVideoFitSettings(firstSettings, id: first)
+    owner.setVideoFitSettings(secondSettings, id: second)
+
+    XCTAssertEqual(
+      owner.videoFitSettings(id: first), firstSettings,
+      "1 つ目の capturer の変換設定を保持すること")
+    XCTAssertEqual(
+      owner.videoFitSettings(id: second), secondSettings,
+      "2 つ目の capturer の変換設定を保持すること")
+
+    // nil を設定すると未設定に戻り、他の capturer の値には影響しない。
+    owner.setVideoFitSettings(nil, id: first)
+    XCTAssertNil(owner.videoFitSettings(id: first), "nil を設定すると未設定に戻ること")
+    XCTAssertEqual(
+      owner.videoFitSettings(id: second), secondSettings,
+      "他の capturer の変換設定は変化しないこと")
+  }
+
+  /// 変換設定の compare-and-swap が一致時だけ書き換えることを確認する
+  func testCompareAndSetVideoFitSettings() throws {
+    let owner = makeOwner()
+    let id = CameraCapturerID()
+    let firstSettings = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 720, height: 1280, fitMode: .contain))
+    let secondSettings = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 1280, height: 720, fitMode: .cover))
+
+    XCTAssertFalse(
+      owner.compareAndSetVideoFitSettings(firstSettings, to: secondSettings, id: id),
+      "未設定のときに一致しない値では書き換えないこと")
+
+    XCTAssertTrue(
+      owner.compareAndSetVideoFitSettings(nil, to: firstSettings, id: id),
+      "未設定のときに nil が一致すれば書き換えること")
+    XCTAssertEqual(owner.videoFitSettings(id: id), firstSettings, "nil から設定できること")
+    XCTAssertFalse(
+      owner.compareAndSetVideoFitSettings(nil, to: secondSettings, id: id),
+      "現在値が非 nil のときに nil では書き換えないこと")
+    XCTAssertEqual(owner.videoFitSettings(id: id), firstSettings, "失敗時は値を変えないこと")
+
+    owner.setVideoFitSettings(firstSettings, id: id)
+    XCTAssertTrue(
+      owner.compareAndSetVideoFitSettings(firstSettings, to: secondSettings, id: id),
+      "一致した場合は書き換えること")
+    XCTAssertEqual(
+      owner.videoFitSettings(id: id), secondSettings, "書き換え後の値を返すこと")
+
+    XCTAssertFalse(
+      owner.compareAndSetVideoFitSettings(firstSettings, to: nil, id: id),
+      "一致しない値では書き換えないこと")
+    XCTAssertEqual(
+      owner.videoFitSettings(id: id), secondSettings, "一致しない場合は値を変えないこと")
+
+    XCTAssertTrue(
+      owner.compareAndSetVideoFitSettings(secondSettings, to: nil, id: id),
+      "一致した場合は nil に戻せること")
+    XCTAssertNil(owner.videoFitSettings(id: id), "nil に戻ること")
   }
 
   // MARK: - 実 instance (カメラがある環境のみ)

@@ -3137,6 +3137,236 @@
             ]
           },
           {
+            "kind": "TypeDecl",
+            "name": "FitMode",
+            "printedName": "FitMode",
+            "children": [
+              {
+                "kind": "Var",
+                "name": "contain",
+                "printedName": "contain",
+                "children": [
+                  {
+                    "kind": "TypeFunc",
+                    "name": "Function",
+                    "printedName": "(Sora.CameraSettings.FitMode.Type) -> Sora.CameraSettings.FitMode",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "FitMode",
+                        "printedName": "Sora.CameraSettings.FitMode",
+                        "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                      },
+                      {
+                        "kind": "TypeNominal",
+                        "name": "Metatype",
+                        "printedName": "Sora.CameraSettings.FitMode.Type",
+                        "children": [
+                          {
+                            "kind": "TypeNominal",
+                            "name": "FitMode",
+                            "printedName": "Sora.CameraSettings.FitMode",
+                            "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "declKind": "EnumElement",
+                "usr": "s:4Sora14CameraSettingsV7FitModeO7containyA2EmF",
+                "mangledName": "$s4Sora14CameraSettingsV7FitModeO7containyA2EmF",
+                "moduleName": "Sora"
+              },
+              {
+                "kind": "Var",
+                "name": "cover",
+                "printedName": "cover",
+                "children": [
+                  {
+                    "kind": "TypeFunc",
+                    "name": "Function",
+                    "printedName": "(Sora.CameraSettings.FitMode.Type) -> Sora.CameraSettings.FitMode",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "FitMode",
+                        "printedName": "Sora.CameraSettings.FitMode",
+                        "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                      },
+                      {
+                        "kind": "TypeNominal",
+                        "name": "Metatype",
+                        "printedName": "Sora.CameraSettings.FitMode.Type",
+                        "children": [
+                          {
+                            "kind": "TypeNominal",
+                            "name": "FitMode",
+                            "printedName": "Sora.CameraSettings.FitMode",
+                            "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "declKind": "EnumElement",
+                "usr": "s:4Sora14CameraSettingsV7FitModeO5coveryA2EmF",
+                "mangledName": "$s4Sora14CameraSettingsV7FitModeO5coveryA2EmF",
+                "moduleName": "Sora"
+              },
+              {
+                "kind": "Function",
+                "name": "__derived_enum_equals",
+                "printedName": "__derived_enum_equals(_:_:)",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Bool",
+                    "printedName": "Swift.Bool",
+                    "usr": "s:Sb"
+                  },
+                  {
+                    "kind": "TypeNominal",
+                    "name": "FitMode",
+                    "printedName": "Sora.CameraSettings.FitMode",
+                    "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                  },
+                  {
+                    "kind": "TypeNominal",
+                    "name": "FitMode",
+                    "printedName": "Sora.CameraSettings.FitMode",
+                    "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                  }
+                ],
+                "declKind": "Func",
+                "usr": "s:4Sora14CameraSettingsV7FitModeO21__derived_enum_equalsySbAE_AEtFZ",
+                "mangledName": "$s4Sora14CameraSettingsV7FitModeO21__derived_enum_equalsySbAE_AEtFZ",
+                "moduleName": "Sora",
+                "static": true,
+                "implicit": true,
+                "declAttributes": [
+                  "Implements",
+                  "Semantics"
+                ],
+                "funcSelfKind": "NonMutating"
+              },
+              {
+                "kind": "Function",
+                "name": "hash",
+                "printedName": "hash(into:)",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Void",
+                    "printedName": "()"
+                  },
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Hasher",
+                    "printedName": "Swift.Hasher",
+                    "paramValueOwnership": "InOut",
+                    "usr": "s:s6HasherV"
+                  }
+                ],
+                "declKind": "Func",
+                "usr": "s:4Sora14CameraSettingsV7FitModeO4hash4intoys6HasherVz_tF",
+                "mangledName": "$s4Sora14CameraSettingsV7FitModeO4hash4intoys6HasherVz_tF",
+                "moduleName": "Sora",
+                "implicit": true,
+                "funcSelfKind": "NonMutating"
+              },
+              {
+                "kind": "Var",
+                "name": "hashValue",
+                "printedName": "hashValue",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Int",
+                    "printedName": "Swift.Int",
+                    "usr": "s:Si"
+                  }
+                ],
+                "declKind": "Var",
+                "usr": "s:4Sora14CameraSettingsV7FitModeO9hashValueSivp",
+                "mangledName": "$s4Sora14CameraSettingsV7FitModeO9hashValueSivp",
+                "moduleName": "Sora",
+                "implicit": true,
+                "accessors": [
+                  {
+                    "kind": "Accessor",
+                    "name": "Get",
+                    "printedName": "Get()",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "Int",
+                        "printedName": "Swift.Int",
+                        "usr": "s:Si"
+                      }
+                    ],
+                    "declKind": "Accessor",
+                    "usr": "s:4Sora14CameraSettingsV7FitModeO9hashValueSivg",
+                    "mangledName": "$s4Sora14CameraSettingsV7FitModeO9hashValueSivg",
+                    "moduleName": "Sora",
+                    "implicit": true,
+                    "accessorKind": "get"
+                  }
+                ]
+              }
+            ],
+            "declKind": "Enum",
+            "usr": "s:4Sora14CameraSettingsV7FitModeO",
+            "mangledName": "$s4Sora14CameraSettingsV7FitModeO",
+            "moduleName": "Sora",
+            "isEnumExhaustive": true,
+            "conformances": [
+              {
+                "kind": "Conformance",
+                "name": "Copyable",
+                "printedName": "Copyable",
+                "usr": "s:s8CopyableP",
+                "mangledName": "$ss8CopyableP"
+              },
+              {
+                "kind": "Conformance",
+                "name": "Equatable",
+                "printedName": "Equatable",
+                "usr": "s:SQ",
+                "mangledName": "$sSQ"
+              },
+              {
+                "kind": "Conformance",
+                "name": "Escapable",
+                "printedName": "Escapable",
+                "usr": "s:s9EscapableP",
+                "mangledName": "$ss9EscapableP"
+              },
+              {
+                "kind": "Conformance",
+                "name": "Hashable",
+                "printedName": "Hashable",
+                "usr": "s:SH",
+                "mangledName": "$sSH"
+              },
+              {
+                "kind": "Conformance",
+                "name": "Sendable",
+                "printedName": "Sendable",
+                "usr": "s:s8SendableP",
+                "mangledName": "$ss8SendableP"
+              },
+              {
+                "kind": "Conformance",
+                "name": "SendableMetatype",
+                "printedName": "SendableMetatype",
+                "usr": "s:s16SendableMetatypeP",
+                "mangledName": "$ss16SendableMetatypeP"
+              }
+            ]
+          },
+          {
             "kind": "Var",
             "name": "resolution",
             "printedName": "resolution",
@@ -3523,6 +3753,272 @@
           },
           {
             "kind": "Var",
+            "name": "width",
+            "printedName": "width",
+            "children": [
+              {
+                "kind": "TypeNominal",
+                "name": "Optional",
+                "printedName": "Swift.Int32?",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Int32",
+                    "printedName": "Swift.Int32",
+                    "usr": "s:s5Int32V"
+                  }
+                ],
+                "usr": "s:Sq"
+              }
+            ],
+            "declKind": "Var",
+            "usr": "s:4Sora14CameraSettingsV5widths5Int32VSgvp",
+            "mangledName": "$s4Sora14CameraSettingsV5widths5Int32VSgvp",
+            "moduleName": "Sora",
+            "declAttributes": [
+              "HasInitialValue",
+              "HasStorage"
+            ],
+            "hasStorage": true,
+            "accessors": [
+              {
+                "kind": "Accessor",
+                "name": "Get",
+                "printedName": "Get()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Optional",
+                    "printedName": "Swift.Int32?",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "Int32",
+                        "printedName": "Swift.Int32",
+                        "usr": "s:s5Int32V"
+                      }
+                    ],
+                    "usr": "s:Sq"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV5widths5Int32VSgvg",
+                "mangledName": "$s4Sora14CameraSettingsV5widths5Int32VSgvg",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "get"
+              },
+              {
+                "kind": "Accessor",
+                "name": "Set",
+                "printedName": "Set()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Void",
+                    "printedName": "()"
+                  },
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Optional",
+                    "printedName": "Swift.Int32?",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "Int32",
+                        "printedName": "Swift.Int32",
+                        "usr": "s:s5Int32V"
+                      }
+                    ],
+                    "usr": "s:Sq"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV5widths5Int32VSgvs",
+                "mangledName": "$s4Sora14CameraSettingsV5widths5Int32VSgvs",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "set"
+              }
+            ]
+          },
+          {
+            "kind": "Var",
+            "name": "height",
+            "printedName": "height",
+            "children": [
+              {
+                "kind": "TypeNominal",
+                "name": "Optional",
+                "printedName": "Swift.Int32?",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Int32",
+                    "printedName": "Swift.Int32",
+                    "usr": "s:s5Int32V"
+                  }
+                ],
+                "usr": "s:Sq"
+              }
+            ],
+            "declKind": "Var",
+            "usr": "s:4Sora14CameraSettingsV6heights5Int32VSgvp",
+            "mangledName": "$s4Sora14CameraSettingsV6heights5Int32VSgvp",
+            "moduleName": "Sora",
+            "declAttributes": [
+              "HasInitialValue",
+              "HasStorage"
+            ],
+            "hasStorage": true,
+            "accessors": [
+              {
+                "kind": "Accessor",
+                "name": "Get",
+                "printedName": "Get()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Optional",
+                    "printedName": "Swift.Int32?",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "Int32",
+                        "printedName": "Swift.Int32",
+                        "usr": "s:s5Int32V"
+                      }
+                    ],
+                    "usr": "s:Sq"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV6heights5Int32VSgvg",
+                "mangledName": "$s4Sora14CameraSettingsV6heights5Int32VSgvg",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "get"
+              },
+              {
+                "kind": "Accessor",
+                "name": "Set",
+                "printedName": "Set()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Void",
+                    "printedName": "()"
+                  },
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Optional",
+                    "printedName": "Swift.Int32?",
+                    "children": [
+                      {
+                        "kind": "TypeNominal",
+                        "name": "Int32",
+                        "printedName": "Swift.Int32",
+                        "usr": "s:s5Int32V"
+                      }
+                    ],
+                    "usr": "s:Sq"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV6heights5Int32VSgvs",
+                "mangledName": "$s4Sora14CameraSettingsV6heights5Int32VSgvs",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "set"
+              }
+            ]
+          },
+          {
+            "kind": "Var",
+            "name": "fitMode",
+            "printedName": "fitMode",
+            "children": [
+              {
+                "kind": "TypeNominal",
+                "name": "FitMode",
+                "printedName": "Sora.CameraSettings.FitMode",
+                "usr": "s:4Sora14CameraSettingsV7FitModeO"
+              }
+            ],
+            "declKind": "Var",
+            "usr": "s:4Sora14CameraSettingsV7fitModeAC03FitE0Ovp",
+            "mangledName": "$s4Sora14CameraSettingsV7fitModeAC03FitE0Ovp",
+            "moduleName": "Sora",
+            "declAttributes": [
+              "HasStorage"
+            ],
+            "hasStorage": true,
+            "accessors": [
+              {
+                "kind": "Accessor",
+                "name": "Get",
+                "printedName": "Get()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "FitMode",
+                    "printedName": "Sora.CameraSettings.FitMode",
+                    "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV7fitModeAC03FitE0Ovg",
+                "mangledName": "$s4Sora14CameraSettingsV7fitModeAC03FitE0Ovg",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "get"
+              },
+              {
+                "kind": "Accessor",
+                "name": "Set",
+                "printedName": "Set()",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Void",
+                    "printedName": "()"
+                  },
+                  {
+                    "kind": "TypeNominal",
+                    "name": "FitMode",
+                    "printedName": "Sora.CameraSettings.FitMode",
+                    "usr": "s:4Sora14CameraSettingsV7FitModeO"
+                  }
+                ],
+                "declKind": "Accessor",
+                "usr": "s:4Sora14CameraSettingsV7fitModeAC03FitE0Ovs",
+                "mangledName": "$s4Sora14CameraSettingsV7fitModeAC03FitE0Ovs",
+                "moduleName": "Sora",
+                "implicit": true,
+                "declAttributes": [
+                  "Transparent"
+                ],
+                "accessorKind": "set"
+              }
+            ]
+          },
+          {
+            "kind": "Var",
             "name": "description",
             "printedName": "description",
             "children": [
@@ -3561,7 +4057,7 @@
           {
             "kind": "Constructor",
             "name": "init",
-            "printedName": "init(resolution:frameRate:position:isEnabled:deviceID:)",
+            "printedName": "init(resolution:frameRate:position:isEnabled:deviceID:width:height:fitMode:)",
             "children": [
               {
                 "kind": "TypeNominal",
@@ -3611,11 +4107,48 @@
                 ],
                 "hasDefaultArg": true,
                 "usr": "s:Sq"
+              },
+              {
+                "kind": "TypeNominal",
+                "name": "Optional",
+                "printedName": "Swift.Int32?",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Int32",
+                    "printedName": "Swift.Int32",
+                    "usr": "s:s5Int32V"
+                  }
+                ],
+                "hasDefaultArg": true,
+                "usr": "s:Sq"
+              },
+              {
+                "kind": "TypeNominal",
+                "name": "Optional",
+                "printedName": "Swift.Int32?",
+                "children": [
+                  {
+                    "kind": "TypeNominal",
+                    "name": "Int32",
+                    "printedName": "Swift.Int32",
+                    "usr": "s:s5Int32V"
+                  }
+                ],
+                "hasDefaultArg": true,
+                "usr": "s:Sq"
+              },
+              {
+                "kind": "TypeNominal",
+                "name": "FitMode",
+                "printedName": "Sora.CameraSettings.FitMode",
+                "hasDefaultArg": true,
+                "usr": "s:4Sora14CameraSettingsV7FitModeO"
               }
             ],
             "declKind": "Constructor",
-            "usr": "s:4Sora14CameraSettingsV10resolution9frameRate8position9isEnabled8deviceIDA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbSSSgtcfc",
-            "mangledName": "$s4Sora14CameraSettingsV10resolution9frameRate8position9isEnabled8deviceIDA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbSSSgtcfc",
+            "usr": "s:4Sora14CameraSettingsV10resolution9frameRate8position9isEnabled8deviceID5width6height7fitModeA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbSSSgs5Int32VSgAsC03FitO0Otcfc",
+            "mangledName": "$s4Sora14CameraSettingsV10resolution9frameRate8position9isEnabled8deviceID5width6height7fitModeA2C10ResolutionO_SiSo23AVCaptureDevicePositionVSbSSSgs5Int32VSgAsC03FitO0Otcfc",
             "moduleName": "Sora",
             "init_kind": "Designated"
           }

@@ -23,6 +23,17 @@
   - 外部カメラなど `AVCaptureDevice.position` が `.unspecified` の capturer が対象
   - iOS / iPadOS の内蔵カメラ (`.front` / `.back`) の flip には影響しない
   - @t-miya
+- [ADD] 送信するカメラ映像の出力サイズと contain / cover の指定に対応する
+  - `CameraSettings.width` / `CameraSettings.height` に出力サイズを指定できるようにする
+  - `CameraSettings.fitMode` に `CameraSettings.FitMode` の `.contain` / `.cover` を指定できるようにする
+  - 出力サイズは回転を適用した表示向きで指定し、両方に 2 以上の偶数を指定した場合だけ有効になる (1 以下や奇数は未指定として扱う)
+  - `.contain` は映像全体を収めて余白を黒で埋め、`.cover` は出力サイズいっぱいに拡大してはみ出した部分を切り取る
+  - 既定値は出力サイズ未指定と `.cover` のため、既存のコードの変更は不要
+  - 接続時のカメラ起動、ハードミュート解除時の再開、`flip` をまたいでも設定を維持する
+  - 公開 API の `start` / `restart` / `change` は直近の設定を維持する
+  - `CameraSettings` の `init` に `width` / `height` / `fitMode` を追加する
+  - 変換する場合はフレームごとに出力サイズのバッファを確保する (プールから取得する) ため、変換しない場合より CPU とメモリを使う
+  - @t-miya
 - [ADD] 切断クリーンアップのタイムアウト (`Configuration.disconnectCleanupTimeout`) と `SoraError.disconnectCleanupTimeout` を追加する
   - 切断要求が SDK 内部の切断処理に引き渡されないまま既定 30 秒を超えた場合に強制切断し、`onDisconnect` に `.error(SoraError.disconnectCleanupTimeout(original:))` を通知する
   - 接続試行中にタイムアウトした場合は `onConnect` にも同じエラーを通知する

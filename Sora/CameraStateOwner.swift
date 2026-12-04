@@ -31,7 +31,8 @@ private final class CameraSnapshotStorage: @unchecked Sendable {
 /// capturer ID ごとの資源と設定値を保持するテーブルです。
 ///
 /// format (`AVCaptureDevice.Format`)、送信先 stream (`MediaStream`)、接続時に要求された
-/// 目標解像度 (`CameraSettings.Resolution`) を保持します。
+/// 目標解像度 (`CameraSettings.Resolution`)、送信する映像の出力サイズとフィットモード
+/// (`CameraVideoFitSettings`) を保持します。
 /// 読み取りは NSLock で保護し、任意のスレッドから行えます。 native の呼び出しと
 /// format の差し替えは libwebrtc の capture session queue 上で行います。
 ///
@@ -42,7 +43,8 @@ private final class CameraSnapshotStorage: @unchecked Sendable {
 /// 解放されます。解放後は `nil` を返します。
 ///
 /// `@unchecked Sendable` としているのは、可変状態が `formats` / `streams` /
-/// `targetResolutions` だけで、その読み書きをすべて `lock` で排他しているためです。
+/// `targetResolutions` / `videoFitSettings` だけで、その読み書きをすべて `lock` で
+/// 排他しているためです。
 private final class CameraResourceTable: @unchecked Sendable {
   /// `MediaStream` を弱参照で包む内部ラッパーです。
   ///
@@ -60,6 +62,7 @@ private final class CameraResourceTable: @unchecked Sendable {
   private var formats: [CameraCapturerID: AVCaptureDevice.Format] = [:]
   private var streams: [CameraCapturerID: WeakStream] = [:]
   private var targetResolutions: [CameraCapturerID: CameraSettings.Resolution] = [:]
+  private var videoFitSettings: [CameraCapturerID: CameraVideoFitSettings] = [:]
 
   /// format を記録します。
   func setFormat(_ format: AVCaptureDevice.Format, id: CameraCapturerID) {
@@ -107,6 +110,43 @@ private final class CameraResourceTable: @unchecked Sendable {
     return targetResolutions[id]
   }
 
+  /// 送信する映像の出力サイズとフィットモードを設定します。`nil` を渡すと未設定に戻します。
+  ///
+  /// 上位の変換設定の書き込みは `CameraVideoCaptureCoordinator` の直列化区間で行います。
+  /// このメソッドは storage の排他だけを担当します。
+  func setVideoFitSettings(_ settings: CameraVideoFitSettings?, id: CameraCapturerID) {
+    lock.lock()
+    defer { lock.unlock() }
+    videoFitSettings[id] = settings
+  }
+
+  /// 送信する映像の出力サイズとフィットモードを返します。
+  func videoFitSettings(id: CameraCapturerID) -> CameraVideoFitSettings? {
+    lock.lock()
+    defer { lock.unlock() }
+    return videoFitSettings[id]
+  }
+
+  /// 変換設定を compare-and-swap で書き換えます。
+  ///
+  /// start / restart / flip の失敗時に、適用後に別の writer が値を変えた場合に
+  /// その値を破壊せず設定を戻すために使います。上位は
+  /// `CameraVideoCaptureCoordinator` の直列化区間でこの API を呼びます。
+  @discardableResult
+  func compareAndSetVideoFitSettings(
+    _ expected: CameraVideoFitSettings?,
+    to newValue: CameraVideoFitSettings?,
+    id: CameraCapturerID
+  ) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    guard videoFitSettings[id] == expected else {
+      return false
+    }
+    videoFitSettings[id] = newValue
+    return true
+  }
+
   /// 現在の値が `expected` と同一の場合だけ書き換えます (compare-and-swap)。
   ///
   /// command の失敗時に rollback する際、利用者が実行中に代入した値を
@@ -139,6 +179,7 @@ private final class CameraResourceTable: @unchecked Sendable {
     formats[id] = nil
     streams[id] = nil
     targetResolutions[id] = nil
+    videoFitSettings[id] = nil
   }
 }
 
@@ -426,6 +467,9 @@ final class CameraStateOwner: @unchecked Sendable {
     eventQueue.async { [self] in
       resourceTable.remove(id: id)
       instanceTable.remove(id: id)
+      // process-wide の変換用 pixel buffer pool をすべて破棄する。frame が保持している
+      // pixel buffer は解放されないため、配送中の frame へ影響しない。
+      CameraVideoFit.releasePixelBufferPools()
       let (newState, effects) = CameraStateReducer.reduce(
         state: currentState, event: .capturerReleased(id: id))
       currentState = newState
@@ -530,5 +574,34 @@ final class CameraStateOwner: @unchecked Sendable {
   /// 目標解像度を返します。
   func targetResolution(id: CameraCapturerID) -> CameraSettings.Resolution? {
     resourceTable.targetResolution(id: id)
+  }
+
+  /// 送信する映像の出力サイズとフィットモードを設定します。`nil` を渡すと未設定に戻します。
+  ///
+  /// 接続側の開始・再開経路が毎回設定し、公開 API の `start` / `restart` / `change` は
+  /// 直近の値を維持します。値は世代を持たない resource テーブルへ記録し、capturer の
+  /// 解放時に破棄します。書き込みは `CameraVideoCaptureCoordinator` の直列化区間で行います。
+  func setVideoFitSettings(_ settings: CameraVideoFitSettings?, id: CameraCapturerID) {
+    resourceTable.setVideoFitSettings(settings, id: id)
+  }
+
+  /// 送信する映像の出力サイズとフィットモードを返します。
+  ///
+  /// `CameraVideoCapturerDelegate` がフレーム変換のたびに同期 getter から読みます。
+  func videoFitSettings(id: CameraCapturerID) -> CameraVideoFitSettings? {
+    resourceTable.videoFitSettings(id: id)
+  }
+
+  /// 変換設定を compare-and-swap で書き換えます。
+  ///
+  /// start / restart / flip の失敗時の rollback 用です。上位は
+  /// `CameraVideoCaptureCoordinator` の直列化区間でこの API を呼びます。
+  @discardableResult
+  func compareAndSetVideoFitSettings(
+    _ expected: CameraVideoFitSettings?,
+    to newValue: CameraVideoFitSettings?,
+    id: CameraCapturerID
+  ) -> Bool {
+    resourceTable.compareAndSetVideoFitSettings(expected, to: newValue, id: id)
   }
 }

@@ -631,7 +631,7 @@ final class ConnectionConfigurationSnapshotTests: XCTestCase {
     var configuration = makeConfiguration()
     configuration.cameraSettings = CameraSettings(
       resolution: .hd1080p, frameRate: 15, position: .back, isEnabled: false,
-      deviceID: "external-camera")
+      deviceID: "external-camera", width: 720, height: 1280, fitMode: .contain)
 
     let snapshot = try ConnectionConfigurationSnapshot(configuration: configuration)
 
@@ -644,6 +644,9 @@ final class ConnectionConfigurationSnapshotTests: XCTestCase {
     XCTAssertEqual(snapshot.cameraSettings.frameRate, 15)
     XCTAssertEqual(snapshot.cameraSettings.position, .back)
     XCTAssertEqual(snapshot.cameraSettings.deviceID, "external-camera")
+    XCTAssertEqual(snapshot.cameraSettings.width, 720)
+    XCTAssertEqual(snapshot.cameraSettings.height, 1280)
+    XCTAssertEqual(snapshot.cameraSettings.fitMode, .contain)
   }
 
   /// ICEServerInfo からの変換が TURN-TLS の検証ポリシーを写し取ることを確認する
