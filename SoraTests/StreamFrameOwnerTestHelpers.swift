@@ -321,6 +321,9 @@ final class RecordingVideoRenderer: VideoRenderer {
   /// 記録した frame の一覧です。
   private var recordedVideoFrames: [RTCVideoFrame] = []
 
+  /// frame の配送時に呼ばれる callback です。テスト側の待ち合わせに使います。
+  var onRender: ((VideoFrame?) -> Void)?
+
   /// 記録した callback の一覧です。
   var callbacks: [Callback] {
     lock.lock()
@@ -363,6 +366,7 @@ final class RecordingVideoRenderer: VideoRenderer {
       lock.unlock()
     }
     record(.render(frameWidth: videoFrame?.width))
+    onRender?(videoFrame)
   }
 
   func onDisconnect(from: MediaChannel?) {

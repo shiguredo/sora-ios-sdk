@@ -831,6 +831,8 @@ final class CameraVideoFitTests: XCTestCase {
     let mediaChannel = try makeTestMediaChannel()
     let stream = makeSenderStreamWithVideoTrack(mediaChannel: mediaChannel)
     let renderer = RecordingVideoRenderer()
+    let rendered = expectation(description: "再適応後のフレームが renderer へ届く")
+    renderer.onRender = { _ in rendered.fulfill() }
     stream.videoRenderer = renderer
 
     let basicStream = try XCTUnwrap(stream as? BasicMediaStream, "BasicMediaStream を取得できること")
@@ -851,7 +853,7 @@ final class CameraVideoFitTests: XCTestCase {
 
     let converted = CameraVideoFit.convert(frame, settings: settings)
     stream.send(videoFrame: .native(capturer: nil, frame: converted))
-    drainOwnerAndMainQueue(stream)
+    wait(for: [rendered], timeout: 5)
 
     let received = try XCTUnwrap(renderer.videoFrames.last, "再適応後のフレームが届くこと")
     XCTAssertEqual(received.width, 360, "再適応後の幅が指定どおりであること")
