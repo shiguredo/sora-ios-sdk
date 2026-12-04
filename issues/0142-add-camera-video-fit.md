@@ -91,7 +91,7 @@
 - `SoraTests/CameraVideoFitTests.swift` を追加し、contain / cover の切り取り矩形・フィット矩形・出力サイズ、rotation 0 / 90 / 180 / 270、入力が横長 / 縦長の場合、contain の拡大、奇数幅の cover、設定の更新方法、flip の引き継ぎ、実際の CVPixelBuffer を使った cover / contain の画素変換 (420v / 420f / BGRA / 32ARGB)、余白の上下左右、cover の切り取り位置、変換失敗時のフォールバック、複数フレームの画素バッファを再利用しないこと、`RTCVideoSource` の再適応後も cover の crop がバッファ内に収まることを検証した。既存テストに `CameraSettings` / `CameraSettingsSnapshot` / `ConnectionConfigurationSnapshot` / `CameraStateOwner` の検証を追加した。
 - `skills/sora-ios-sdk/SKILL.md` のカメラ設定に出力サイズとフィットモードを追記し、`README.md` の特徴に出力サイズと contain / cover を追記し、`CHANGES.md` の `## develop` に [ADD] を記載した。
 - 公開 API baseline は、Xcode 27.0 で生成した dump から `CameraSettings` ノードだけを `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` へ反映した暫定状態である。Xcode 27.0 の dump と baseline の `CameraSettings` ノードの一致、および `swift-api-digester -diagnose-sdk` で今回の変更に起因する breakage が無いことは確認したが、公式環境 (Xcode 26.6 / iphoneos26.5) で baseline 全体と `iphoneos26.5.info.txt` を再生成して `make api-check-fresh` を通すまで完了としない。
-- `make fmt-lint` / `make lint` / device build (`-warnings-as-errors`、Xcode 27.0 / iphoneos27.0) / Simulator (iPhone 17 Pro, iOS 26.5) での全 `SoraTests` (703 tests, 43 skipped, 0 failures) / Swift6 consumer package の build が成功した。
+- `make fmt-lint` / `make lint` / device build (`-warnings-as-errors`、Xcode 27.0 / iphoneos27.0) / Simulator (iPhone 17 Pro, iOS 26.5) での全 `SoraTests` (706 tests, 43 skipped, 0 failures) / Swift6 consumer package の build が成功した。
 
 ## 未検証
 

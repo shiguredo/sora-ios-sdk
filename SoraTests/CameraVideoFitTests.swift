@@ -135,6 +135,43 @@ final class CameraVideoFitTests: XCTestCase {
     XCTAssertEqual(luma(output, x: 540, y: 960), 100, "映像部分の輝度を保持すること")
   }
 
+  /// cover が奇数高さの切り取りと奇数 offset を計算し、実変換できることを確認する
+  func testCoverCropsOddHeightAtCenter() throws {
+    // 64x64 を 50x32 へ cover する場合、幅を全て使い、
+    // 高さを 64 * 32 / 50 = 40.96 -> 41 に切り取る。offsetY は (64 - 41) / 2 = 11 になる。
+    let plan = try XCTUnwrap(
+      coverPlan(
+        inputWidth: 64, inputHeight: 64, rotation: ._0,
+        targetWidth: 50, targetHeight: 32),
+      "cover の指定を計算できること")
+
+    XCTAssertEqual(plan.cropWidth, 64, "幅を切り取らないこと")
+    XCTAssertEqual(plan.cropHeight, 41, "奇数高を中央基準で切り取ること")
+    XCTAssertEqual(plan.offsetX, 0, "切り取りの x が 0 であること")
+    XCTAssertEqual(plan.offsetY, 11, "切り取りの y が奇数になること")
+    XCTAssertEqual(plan.scaleWidth, 50, "出力幅が指定どおりであること")
+    XCTAssertEqual(plan.scaleHeight, 32, "出力高が指定どおりであること")
+
+    let source = try XCTUnwrap(
+      makePixelBuffer(
+        width: 64, height: 64, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+        y: 100, uv: 128))
+    let frame = RTCVideoFrame(
+      buffer: RTCCVPixelBuffer(pixelBuffer: source), rotation: ._0, timeStampNs: 1_234)
+    let settings = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 50, height: 32, fitMode: .cover))
+    let converted = CameraVideoFit.convert(frame, settings: settings)
+
+    XCTAssertEqual(converted.width, 50, "出力幅が指定どおりであること")
+    XCTAssertEqual(converted.height, 32, "出力高が指定どおりであること")
+    let output = try XCTUnwrap(
+      (converted.buffer as? RTCCVPixelBuffer)?.pixelBuffer, "変換後の pixel buffer を取得できること")
+    XCTAssertEqual(
+      CVPixelBufferGetPixelFormatType(output), kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+      "変換後の pixel buffer のフォーマットが入力と同じであること")
+    XCTAssertEqual(luma(output, x: 25, y: 16), 100, "映像部分の輝度を保持すること")
+  }
+
   /// cover が 32ARGB / 32BGRA のフレームも変換できることを確認する
   func testCoverSupportsPackedPixelFormats() throws {
     let formats: [(OSType, UInt32)] = [
@@ -318,6 +355,50 @@ final class CameraVideoFitTests: XCTestCase {
         input: CameraVideoFit.Size(width: 1920, height: 1080), rotation: ._0,
         target: CameraVideoFit.Size(width: 720, height: -1), fitMode: .contain),
       "出力高が負の場合は変換しないこと")
+  }
+
+  /// 最小サイズ 2x2 でも cover / contain の plan と contain の実変換が成立することを確認する
+  func testMinimumOutputSize() throws {
+    let cover = try XCTUnwrap(
+      coverPlan(
+        inputWidth: 1920, inputHeight: 1080, rotation: ._0,
+        targetWidth: 2, targetHeight: 2),
+      "cover の指定を計算できること")
+    XCTAssertEqual(cover.cropWidth, 1080, "出力の縦横比に合わせて幅を切り取ること")
+    XCTAssertEqual(cover.cropHeight, 1080, "高さを切り取らないこと")
+    XCTAssertEqual(cover.offsetX, 420, "切り取りを中央に置くこと")
+    XCTAssertEqual(cover.offsetY, 0, "切り取りの y が 0 であること")
+    XCTAssertEqual(cover.scaleWidth, 2, "最小の出力幅に縮小すること")
+    XCTAssertEqual(cover.scaleHeight, 2, "最小の出力高に縮小すること")
+
+    let contain = try XCTUnwrap(
+      containPlan(
+        inputWidth: 1920, inputHeight: 1080, rotation: ._0,
+        targetWidth: 2, targetHeight: 2),
+      "contain の指定を計算できること")
+    XCTAssertEqual(contain.bufferWidth, 2, "出力バッファの幅が指定どおりであること")
+    XCTAssertEqual(contain.bufferHeight, 2, "出力バッファの高さが指定どおりであること")
+    XCTAssertEqual(contain.fitWidth, 2, "映像の幅を出力幅に合わせること")
+    XCTAssertEqual(contain.fitHeight, 1, "映像の高さを 1 画素に丸めること")
+    XCTAssertEqual(contain.offsetX, 0, "映像を横方向の中央に置くこと")
+    XCTAssertEqual(contain.offsetY, 0, "映像を縦方向の中央に置くこと")
+
+    let source = try XCTUnwrap(
+      makePixelBuffer(
+        width: 64, height: 64, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+        y: 100, uv: 128))
+    let frame = RTCVideoFrame(
+      buffer: RTCCVPixelBuffer(pixelBuffer: source), rotation: ._0, timeStampNs: 1)
+    let settings = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 2, height: 2, fitMode: .contain))
+    let converted = CameraVideoFit.convert(frame, settings: settings)
+
+    XCTAssertEqual(converted.width, 2, "出力幅が指定どおりであること")
+    XCTAssertEqual(converted.height, 2, "出力高が指定どおりであること")
+    let output = try XCTUnwrap(
+      (converted.buffer as? RTCCVPixelBuffer)?.pixelBuffer, "変換後の pixel buffer を取得できること")
+    XCTAssertEqual(luma(output, x: 1, y: 0), 100, "映像部分の輝度を保持すること")
+    XCTAssertEqual(luma(output, x: 1, y: 1), 100, "最小サイズでも映像全体を保持すること")
   }
 
   // MARK: - 変換設定の更新方法
@@ -733,6 +814,53 @@ final class CameraVideoFitTests: XCTestCase {
     }
   }
 
+  /// 複数スレッドから同時に変換しても、出力バッファが共有されないことを確認する
+  func testConvertConcurrentlyReturnsDistinctPixelBuffers() throws {
+    let settings = try XCTUnwrap(
+      CameraVideoFitSettings.resolve(width: 64, height: 64, fitMode: .contain))
+    var inputs: [(frame: RTCVideoFrame, expectedLuma: UInt8)] = []
+    for index in 0..<8 {
+      let y = UInt8(10 + index * 20)
+      let source = try XCTUnwrap(
+        makePixelBuffer(
+          width: 64, height: 48, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+          y: y, uv: 128))
+      let frame = RTCVideoFrame(
+        buffer: RTCCVPixelBuffer(pixelBuffer: source), rotation: ._0,
+        timeStampNs: Int64(index))
+      inputs.append((frame, y))
+    }
+
+    let context = ConcurrentFitContext(inputs: inputs, settings: settings)
+    DispatchQueue.concurrentPerform(iterations: inputs.count) { index in
+      context.convert(index: index)
+    }
+
+    let outputs = context.snapshot()
+    XCTAssertEqual(outputs.count, inputs.count, "すべての変換が完了すること")
+    for output in outputs {
+      let buffer = try XCTUnwrap(
+        (output.frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer,
+        "変換後の pixel buffer を取得できること")
+      XCTAssertEqual(
+        luma(buffer, x: 32, y: 32), output.expectedLuma,
+        "並行変換でも \(output.index) 番目の画素を保持すること")
+    }
+    for current in outputs.indices {
+      let currentBuffer = try XCTUnwrap(
+        (outputs[current].frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer,
+        "変換後の pixel buffer を取得できること")
+      for previous in 0..<current {
+        let previousBuffer = try XCTUnwrap(
+          (outputs[previous].frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer,
+          "変換後の pixel buffer を取得できること")
+        XCTAssertFalse(
+          currentBuffer === previousBuffer,
+          "\(outputs[current].index) 番目と \(outputs[previous].index) 番目が別の pixel buffer であること")
+      }
+    }
+  }
+
   /// 変換設定が無い場合はフレームをそのまま返すことを確認する
   func testConvertWithoutSettingsReturnsSameFrame() throws {
     let source = try XCTUnwrap(
@@ -755,18 +883,24 @@ final class CameraVideoFitTests: XCTestCase {
       makePixelBuffer(
         width: 64, height: 48, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
         y: 100, uv: 128))
-    for fitMode in [CameraSettings.FitMode.cover, .contain] {
-      let frame = RTCVideoFrame(
-        buffer: RTCCVPixelBuffer(pixelBuffer: source), rotation: ._90, timeStampNs: 1_234)
-      let settings = try XCTUnwrap(
-        CameraVideoFitSettings.resolve(width: 64, height: 64, fitMode: fitMode))
+    for rotation in [RTCVideoRotation._0, ._90, ._180, ._270] {
+      for fitMode in [CameraSettings.FitMode.cover, .contain] {
+        let frame = RTCVideoFrame(
+          buffer: RTCCVPixelBuffer(pixelBuffer: source), rotation: rotation, timeStampNs: 1_234)
+        let settings = try XCTUnwrap(
+          CameraVideoFitSettings.resolve(width: 64, height: 64, fitMode: fitMode))
 
-      let converted = CameraVideoFit.convert(frame, settings: settings)
+        let converted = CameraVideoFit.convert(frame, settings: settings)
 
-      XCTAssertEqual(converted.rotation, ._90, "rotation を引き継ぐこと (\(fitMode))")
-      XCTAssertEqual(converted.timeStampNs, 1_234, "timeStampNs を引き継ぐこと (\(fitMode))")
-      XCTAssertEqual(converted.width, 64, "出力幅が指定どおりであること (\(fitMode))")
-      XCTAssertEqual(converted.height, 64, "出力高が指定どおりであること (\(fitMode))")
+        XCTAssertEqual(
+          converted.rotation, rotation, "rotation を引き継ぐこと (\(rotation), \(fitMode))")
+        XCTAssertEqual(
+          converted.timeStampNs, 1_234, "timeStampNs を引き継ぐこと (\(rotation), \(fitMode))")
+        XCTAssertEqual(
+          converted.width, 64, "出力幅が指定どおりであること (\(rotation), \(fitMode))")
+        XCTAssertEqual(
+          converted.height, 64, "出力高が指定どおりであること (\(rotation), \(fitMode))")
+      }
     }
   }
 
@@ -776,17 +910,24 @@ final class CameraVideoFitTests: XCTestCase {
       makePixelBuffer(
         width: 64, height: 48, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
         y: 100, uv: 128))
-    for fitMode in [CameraSettings.FitMode.cover, .contain] {
-      let frame = RTCVideoFrame(
-        buffer: RTCCVPixelBuffer(pixelBuffer: source), rotation: ._90, timeStampNs: 1_234)
-      let settings = try XCTUnwrap(
-        CameraVideoFitSettings.resolve(width: 32, height: 64, fitMode: fitMode))
+    for rotation in [RTCVideoRotation._90, ._270] {
+      for fitMode in [CameraSettings.FitMode.cover, .contain] {
+        let frame = RTCVideoFrame(
+          buffer: RTCCVPixelBuffer(pixelBuffer: source), rotation: rotation, timeStampNs: 1_234)
+        let settings = try XCTUnwrap(
+          CameraVideoFitSettings.resolve(width: 32, height: 64, fitMode: fitMode))
 
-      let converted = CameraVideoFit.convert(frame, settings: settings)
+        let converted = CameraVideoFit.convert(frame, settings: settings)
 
-      XCTAssertEqual(converted.width, 64, "バッファ座標系の幅が表示向きの高さになること (\(fitMode))")
-      XCTAssertEqual(converted.height, 32, "バッファ座標系の高さが表示向きの幅になること (\(fitMode))")
-      XCTAssertEqual(converted.rotation, ._90, "rotation を引き継ぐこと (\(fitMode))")
+        XCTAssertEqual(
+          converted.width, 64,
+          "バッファ座標系の幅が表示向きの高さになること (\(rotation), \(fitMode))")
+        XCTAssertEqual(
+          converted.height, 32,
+          "バッファ座標系の高さが表示向きの幅になること (\(rotation), \(fitMode))")
+        XCTAssertEqual(
+          converted.rotation, rotation, "rotation を引き継ぐこと (\(rotation), \(fitMode))")
+      }
     }
   }
 
@@ -1094,5 +1235,45 @@ final class CameraVideoFitTests: XCTestCase {
     }
     let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
     return base.assumingMemoryBound(to: UInt8.self)[y * stride + x]
+  }
+}
+
+/// 並行変換テスト用の入力と結果を保持します。
+///
+/// `RTCVideoFrame` は Sendable ではないため、テスト内だけで共有することを明示して
+/// `@unchecked Sendable` を付けます。結果へのアクセスは lock で排他します。
+private final class ConcurrentFitContext: @unchecked Sendable {
+  struct Output {
+    let index: Int
+    let frame: RTCVideoFrame
+    let expectedLuma: UInt8
+  }
+
+  private let inputs: [(frame: RTCVideoFrame, expectedLuma: UInt8)]
+  private let settings: CameraVideoFitSettings
+  private let lock = NSLock()
+  private var outputs: [Int: Output] = [:]
+
+  init(
+    inputs: [(frame: RTCVideoFrame, expectedLuma: UInt8)],
+    settings: CameraVideoFitSettings
+  ) {
+    self.inputs = inputs
+    self.settings = settings
+  }
+
+  func convert(index: Int) {
+    let input = inputs[index]
+    let converted = CameraVideoFit.convert(input.frame, settings: settings)
+    lock.lock()
+    defer { lock.unlock() }
+    outputs[index] = Output(
+      index: index, frame: converted, expectedLuma: input.expectedLuma)
+  }
+
+  func snapshot() -> [Output] {
+    lock.lock()
+    defer { lock.unlock() }
+    return outputs.keys.sorted().compactMap { outputs[$0] }
   }
 }
