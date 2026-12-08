@@ -1,7 +1,7 @@
 # 送信するカメラ映像の出力サイズ指定と contain / cover に対応する
 
 - Created: 2026-09-10
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-08
 - Branch: feature/add-camera-video-fit
 - Polished: 2026-12-02
 
@@ -90,7 +90,7 @@
 - `PeerChannel` / `VideoHardMuteActor` / `CameraSettingsSnapshot` から接続設定の出力サイズとフィットモードを開始・再開へ渡すようにした。`flip` は切り替え元の設定を start より前に切り替え先へ設定する。start / restart / flip の失敗時は compare-and-swap で変換設定を元の値へ戻し、実行中に利用者が代入した値を破壊しない。 変換設定の書き込みは `CameraVideoCaptureCoordinator` の直列化区間で行い、rollback の CAS は適用後に別の writer が値を変えた場合の防御として使う。
 - `SoraTests/CameraVideoFitTests.swift` を追加し、contain / cover の切り取り矩形・フィット矩形・出力サイズ、rotation 0 / 90 / 180 / 270、入力が横長 / 縦長の場合、contain の拡大、奇数幅 / 奇数高さの cover、最小サイズ 2x2、並行変換、設定の更新方法、flip の引き継ぎ、実際の CVPixelBuffer を使った cover / contain の画素変換 (420v / 420f / BGRA / 32ARGB)、余白の上下左右、cover の切り取り位置、変換失敗時のフォールバック、複数フレームの画素バッファを再利用しないこと、`RTCVideoSource` の再適応後も cover の crop がバッファ内に収まることを検証した。既存テストに `CameraSettings` / `CameraSettingsSnapshot` / `ConnectionConfigurationSnapshot` / `CameraStateOwner` の検証を追加した。
 - `skills/sora-ios-sdk/SKILL.md` のカメラ設定に出力サイズとフィットモードを追記し、`README.md` の特徴に出力サイズと contain / cover を追記し、`CHANGES.md` の `## develop` に [ADD] を記載した。
-- 公開 API baseline は、Xcode 27.0 で生成した dump から `CameraSettings` ノードだけを `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` へ反映した暫定状態である。Xcode 27.0 の dump と baseline の `CameraSettings` ノードの一致、および `swift-api-digester -diagnose-sdk` で今回の変更に起因する breakage が無いことは確認したが、公式環境 (Xcode 26.6 / iphoneos26.5) で baseline 全体と `iphoneos26.5.info.txt` を再生成して `make api-check-fresh` を通すまで完了としない。
+- 公開 API baseline は、公式環境 (Xcode 26.6 / iphoneos26.5) で `make api-baseline` を実行して baseline 全体と `iphoneos26.5.info.txt` を再生成し、`make api-check-fresh` が通ることを確認した。
 - `make fmt-lint` / `make lint` / device build (`-warnings-as-errors`、Xcode 27.0 / iphoneos27.0) / Simulator (iPhone 17 Pro, iOS 26.5) での全 `SoraTests` (706 tests, 43 skipped, 0 failures) / Swift6 consumer package の build が成功した。
 
 ## 既知の制約
@@ -107,7 +107,6 @@
 - 実機のカメラを使った縦持ち・横持ちの送受信確認は未実施である。Simulator ではカメラを利用できないため、実機で以下を確認する必要がある。
   - 縦持ち・横持ちの両方で、送信側と受信側の出力サイズ、contain の余白、cover の切り取りが意図どおりになること。
   - 接続時のカメラ起動、ハードミュート解除時の再開、`flip` をまたいで出力サイズとフィットモードが維持されること。
-- 公式環境 (Xcode 26.6 / iphoneos26.5) での `make api-check-fresh` は未実施である。CI の `swift6-consumer` job で確認する必要がある。
 - 公式環境 (Xcode 26.6 / iphoneos26.5) での device build / consumer build / 全 SoraTests は未実施である。この環境の検証は Xcode 27.0 / iphoneos27.0 で行った。
 - 接続経路 (`PeerChannel` / `VideoMute`) と公開 API の `start` / `restart` / `change` を通した変換設定の適用・維持は、実カメラが必要なため未検証である。
 - 変換用 pixel buffer pool の解放は private なテーブルのためテストで直接観測しておらず、長時間接続でのメモリ使用量は実機で確認する必要がある。
