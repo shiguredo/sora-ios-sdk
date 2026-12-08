@@ -79,7 +79,7 @@
 
 ## 解決方法
 
-- `Sora/CameraVideoCapturer.swift` の `CameraSettings` に `width` / `height` (`Int32?`) と `FitMode` (`contain` / `cover`、既定 `cover`) を追加し、`init` の末尾に引数を追加した。出力サイズは回転を適用した表示向きで指定し、`width` / `height` の両方が 2 以上の偶数の場合だけ有効になる。既定値は出力サイズ未指定と `cover` のため、既存コードの変更は不要である。
+- `Sora/CameraVideoCapturer.swift` の `CameraSettings` に `width` / `height` (`Int32?`) と `FitMode` (`contain` / `cover`、既定 `cover`) を追加し、`init` の末尾に引数を追加した。出力サイズはカメラ映像を最終的に表示する向きで指定し、`width` / `height` の両方が 2 以上の偶数の場合だけ有効になる。既定値は出力サイズ未指定と `cover` のため、既存コードの変更は不要である。
 - 変換の計算を internal の `CameraVideoFit` (`plan` / `Plan` / `Cover` / `Contain` / `Size`) に切り出し、回転と縦横比から cover の切り取り矩形と contain のフィット矩形を求めるようにした。cover は `cropAndScaleWith` の adapted view を `cropAndScaleTo:withTempBuffer:` で出力サイズの新しい `CVPixelBuffer` へ実体化し、contain は `CVPixelBufferPool` から取得した黒塗りの出力バッファへ拡大縮小した映像を中央に合成する。変換後のフレームには元の rotation と timeStampNs を引き継ぐ。
 - cover の adapted view をそのまま `RTCVideoSource` へ渡すと、`AdaptFrame` の縮小・偶数丸めで crop の座標系が元バッファと一致しなくなり、バッファ外の読み出しや誤った切り取りになる。そのため cover も出力サイズのバッファへ実体化してから送るようにした。実 `RTCVideoSource` の `adaptOutputFormat` を使った再適応の回帰テストを追加した。
 - `RTCVideoSource` がフレームの寸法を alignment 2 で丸めるため、出力サイズは 2 以上の偶数だけを有効とした。1 以下や奇数は未指定として扱い、変換しない。`CameraSettings` / `CameraVideoFitSettings` の doc、SKILL.md、CHANGES.md も同じ契約に揃えた。
@@ -88,10 +88,19 @@
 - 変換用の process-wide pixel buffer pool はカメラ停止時 (`stopUncoordinated`) と capturer の解放時にすべて破棄し、static な front / back capturer が deinit されない場合も接続終了後に IOSurface を保持しないようにした。`CameraSettingsSnapshot` は生の `width` / `height` / `fitMode` と解決値の二重保持をやめ、`videoFitSettings` だけを保持する。
 - 変換設定は `CameraStateOwner` の `CameraResourceTable` に capturer ID ごとに保持し、`CameraVideoCapturerDelegate` がフレーム変換のたびに同期 getter から読み出した。`CameraVideoCapturer` の stored property は増やしていない。開始・再開 API には `.keep` / `.set` の更新型を追加し、接続側は毎回 `.set`、公開 API は `.keep` を渡す。
 - `PeerChannel` / `VideoHardMuteActor` / `CameraSettingsSnapshot` から接続設定の出力サイズとフィットモードを開始・再開へ渡すようにした。`flip` は切り替え元の設定を start より前に切り替え先へ設定する。start / restart / flip の失敗時は compare-and-swap で変換設定を元の値へ戻し、実行中に利用者が代入した値を破壊しない。 変換設定の書き込みは `CameraVideoCaptureCoordinator` の直列化区間で行い、rollback の CAS は適用後に別の writer が値を変えた場合の防御として使う。
-- `SoraTests/CameraVideoFitTests.swift` を追加し、contain / cover の切り取り矩形・フィット矩形・出力サイズ、rotation 0 / 90 / 180 / 270、入力が横長 / 縦長の場合、contain の拡大、奇数幅の cover、設定の更新方法、flip の引き継ぎ、実際の CVPixelBuffer を使った cover / contain の画素変換 (420v / 420f / BGRA / 32ARGB)、余白の上下左右、cover の切り取り位置、変換失敗時のフォールバック、複数フレームの画素バッファを再利用しないこと、`RTCVideoSource` の再適応後も cover の crop がバッファ内に収まることを検証した。既存テストに `CameraSettings` / `CameraSettingsSnapshot` / `ConnectionConfigurationSnapshot` / `CameraStateOwner` の検証を追加した。
+- `SoraTests/CameraVideoFitTests.swift` を追加し、contain / cover の切り取り矩形・フィット矩形・出力サイズ、rotation 0 / 90 / 180 / 270、入力が横長 / 縦長の場合、contain の拡大、奇数幅 / 奇数高さの cover、最小サイズ 2x2、並行変換、設定の更新方法、flip の引き継ぎ、実際の CVPixelBuffer を使った cover / contain の画素変換 (420v / 420f / BGRA / 32ARGB)、余白の上下左右、cover の切り取り位置、変換失敗時のフォールバック、複数フレームの画素バッファを再利用しないこと、`RTCVideoSource` の再適応後も cover の crop がバッファ内に収まることを検証した。既存テストに `CameraSettings` / `CameraSettingsSnapshot` / `ConnectionConfigurationSnapshot` / `CameraStateOwner` の検証を追加した。
 - `skills/sora-ios-sdk/SKILL.md` のカメラ設定に出力サイズとフィットモードを追記し、`README.md` の特徴に出力サイズと contain / cover を追記し、`CHANGES.md` の `## develop` に [ADD] を記載した。
 - 公開 API baseline は、Xcode 27.0 で生成した dump から `CameraSettings` ノードだけを `TestConsumers/Swift6Consumer/ApiBaseline/iphoneos26.5.json` へ反映した暫定状態である。Xcode 27.0 の dump と baseline の `CameraSettings` ノードの一致、および `swift-api-digester -diagnose-sdk` で今回の変更に起因する breakage が無いことは確認したが、公式環境 (Xcode 26.6 / iphoneos26.5) で baseline 全体と `iphoneos26.5.info.txt` を再生成して `make api-check-fresh` を通すまで完了としない。
 - `make fmt-lint` / `make lint` / device build (`-warnings-as-errors`、Xcode 27.0 / iphoneos27.0) / Simulator (iPhone 17 Pro, iOS 26.5) での全 `SoraTests` (706 tests, 43 skipped, 0 failures) / Swift6 consumer package の build が成功した。
+
+## 既知の制約
+
+- 出力サイズが極端に小さい contain では、NV12 の fit バッファが 1 行になり、映像が黒くなる。
+  - 例: 1920x1080 の映像を `width: 2`, `height: 2`, `fitMode: .contain` で変換すると、`fitWidth = 2`、`fitHeight = 1` になる。
+  - NV12 の fit バッファは 2 行 1 組の色差を前提とするため、1 行の fit バッファを正しく変換できず、出力が黒になる。
+  - 2x2 などの極小サイズは実用性がないため、フォールバックや fit の丸めは行わず、現状の挙動を許容する。
+  - 720x1280、1080x1920、360x640 などの通常サイズでは `fitHeight` が 2 以上になるため影響しない。
+- テストでは plan の `fitHeight = 1` を検証し、実画素変換は正方形入力を 2x2 へ変換する形で確認している。
 
 ## 未検証
 
