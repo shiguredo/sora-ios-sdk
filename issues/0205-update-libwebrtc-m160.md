@@ -3,7 +3,7 @@
 - Created: 2026-12-08
 - Completed: {YYYY-MM-DD}
 - Branch: feature/update-libwebrtc-m160
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-08
 
 ## 目的
 
@@ -30,7 +30,7 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 | 変更 | 該当する SDK の箇所 | 影響 |
 | --- | --- | --- |
 | ObjC のログ API の置き換え (m160) | `Sora/Sora.swift` の `SoraLoggerOwner`、`Sora.setWebRTCLogLevel(_:)`、`Sora.finish()` | `RTCCallbackLogger` と `RTCSetMinDebugLogLevel()` が削除され、`RTCLoggingConfig` と `RTCInitializeLogging(_:)` が追加された。`SoraLoggerOwner` はそのままではコンパイルできない |
-| `RTCInitializeLogging(_:)` の制約 (m160) | `SoraLoggerOwner` | プロセスで 1 回だけ有効で、sink は追加のみ、severity は初期化時に固定される。現在の「実行中に severity を変更できる」「`Sora.finish()` 後に出力しない」契約を維持するには、初期化時に sink を登録し、Swift 側で現在の severity と generation を判定する必要がある |
+| `RTCInitializeLogging(_:)` の制約 (m160) | `SoraLoggerOwner` | プロセスで 1 回だけ有効で、sink は追加のみ、severity は初期化時に固定される。現在の「実行中に severity を変更できる」「`Sora.finish()` 後に出力しない」契約を維持するには、初期化時に sink を登録し、Swift 側で現在の severity と、sink の登録を無効化するためだけに進める generation を判定する必要がある |
 | C++ `worker_thread()` の削除 (m160) | なし | `PeerConnectionFactory::worker_thread()` が削除された。専用 worker thread の廃止は m156 で済んでおり、ObjC の `RTCPeerConnectionFactory.workerThread` は network thread を返す。webrtc-build の `ios_audio_pause_resume.patch` が提供する `runOnWorker:` の経路も変わらない |
 | `RTCPeerConnection` delegate の optional 化と `senderWithKind:streamId:` の削除 (m160) | `Sora/PeerChannel.swift` の `peerConnection(_:didAdd:)` / `peerConnection(_:didRemove:)` | `didAddStream` / `didRemoveStream` は実装済みで、optional 化されても実装していれば呼ばれるため挙動は変わらない。`senderWithKind:streamId:` は利用していない |
 | `RTCSetMinDebugLogLevel()` の削除 (m160) | `Sora/Sora.swift` のコメント | 挙動への影響はないが、参照しているコメントを修正する |
@@ -52,15 +52,15 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 ## 設計方針
 
 - `Package.swift`、`Sora/PackageInfo.swift`、`README.md`、`skills/sora-ios-sdk/SKILL.md`、`CHANGES.md` のバージョン表記と checksum を m160.8195.0.1 に揃える。
-- `CHANGES.md` では、m160.8195.0.1 への更新を `[UPDATE]` とし、ログ初期化がプロセス全体で 1 回だけである制約と `Sora.finish()` の説明の変更を同じ項目に含める。
+- `CHANGES.md` では、m160.8195.0.1 への更新を `[UPDATE]` とし、ログ初期化がプロセス全体で 1 回だけである制約と `Sora.finish()` の説明の変更を同じ項目に含める。既存の `## develop` にある `[CHANGE] Sora.finish()` の「`finish()` は WebRTC の callback logger も停止してから cleanup を実行する」と、`[UPDATE] Sora` と `SoraHandlers` を `Sendable` に対応させた項目の `webRTCCallbackLogger` の記述は、m160 のログ移行後の中間状態を残さないよう、新しい実装に合わせて更新する。
 - `SoraLoggerOwner` を `RTCCallbackLogger` から `RTCLoggingConfig` / `RTCInitializeLogging(_:)` に移行する。
   - `RTCLoggingConfig` は `minSeverity = .verbose`、`logThreads = false`、`logTimestamps = false` で初期化する。`debugSeverity` は WebRTC の stderr 出力の閾値で、SDK の既定 severity (`.none`) とは別である。既定値から変更せず、release ビルドの既定値 (none) を維持する。
-  - sink は process-wide に 1 回だけ登録し、受け取ったメッセージを `SoraLoggerOwner` が現在の severity と generation で判定して出力する。これにより `Sora.setWebRTCLogLevel(_:)` の実行中の変更と、`Sora.finish()` 後の出力抑止を維持する。
+  - sink は process-wide に 1 回だけ登録する。sink の handler は `SoraLoggerOwner.shared` を弱参照し、登録時の generation を保持する。`SoraLoggerOwner.shared` の現在の severity と、保持した generation が現在の generation と一致する場合だけ出力する。generation は sink の登録を無効化するためだけに使い、`Sora.setWebRTCLogLevel(_:)` では進めず、`Sora.finish()` (`SoraLoggerOwner.stop()`) でだけ進める。これにより、severity の実行中の変更と、`stop()` 後の出力抑止を両立する。テスト用に生成した `SoraLoggerOwner` のインスタンスを sink の登録先にしない。
   - `RTCLogSinkHandler` が受け取るメッセージは `RTCCallbackLogger` と同じ `DefaultLogLine()` 形式なので、SDK の出力形式は変更しない。
   - `RTCInitializeLogging(_:)` は `Sora.initialize()` の `RTCInitializeSSL()` より前と、`Sora.setWebRTCLogLevel(_:)` の入口で呼ぶ。
   - `SoraLoggerOwner` に process 内で 1 回だけ初期化する状態を持ち、`RTCInitializeLogging(_:)` は 1 回だけ呼ぶ。初回の戻り値だけを外部衝突として扱う。
   - 初回の `RTCInitializeLogging(_:)` が `false` を返した場合 (他の WebRTC 利用者が先にログを初期化した場合) は、SDK から WebRTC ログを出力できない。この場合は `preconditionFailure` にせず、SDK の `Logger` に警告を出し、ドキュメントに制約を記載する。
-- `SoraLoggerOwner` の generation 管理は維持し、停止後に届いた sink のメッセージを出力しない。テストは新しい実装に合わせて更新する。
+- `SoraLoggerOwner` の generation 管理は、sink の登録を無効化する契約として維持する。`setSeverity` は generation を進めず、`stop` で進める。停止後に届いた sink のメッセージは generation の不一致で出力しない。`SoraLoggerOwnerTests` の generation の期待値は、この契約に合わせて更新する (`setSeverity` で generation が進むことを期待するテストは削除するか、進まないことを検証するテストに置き換える)。
 - `Sora/AudioDeviceModuleWrapper.swift` と `Sora/NativePeerChannelFactory.swift` のコメントは m156 の時点で network thread を前提にしており、m160 でも正しいため変更しない。
 - 上記以外の SDK のソースコード変更は行わない。検証で修正が必要と判明した場合だけ、本 issue で対応する。
 - `THIRD_PARTY_LICENSES.md` を新しい `LICENSE.md` と比較して更新する。
@@ -75,12 +75,12 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 - `swift package resolve` で `WebRTC.xcframework.zip` を取得でき、`Package.swift` の `checksum` が `00ac223ad879ab559e4a73918acac737ecf40a8225f255fefb5e20200b123c95` と一致し、`.build/artifacts/sora-ios-sdk/WebRTC/WebRTC.xcframework/build_info.json` の `branch` / `commit` / `revision` / `maint` が `M160` / `0` / `af168e84bf68c2224eb4646cb142d0552276cf8e` / `1` であること
 - `make build` とユニットテストが成功すること
 - `make consumer-build SCHEME=ConsumerCore` と `make api-check-fresh` が成功し、公開 API に差分がないこと
-- `RTCCallbackLogger` への参照が SDK とテストからなくなり、`Sora.setWebRTCLogLevel(_:)` が既定の非出力、実行中の severity 変更、`Sora.finish()` 後に SDK の sink から出力されないことを満たすこと
+- `RTCCallbackLogger` への参照が SDK とテストからなくなり、`Sora.setWebRTCLogLevel(_:)` が既定の非出力、実行中の severity 変更 (sink の登録後に複数回変更しても generation が変わらず出力が継続する)、`Sora.finish()` 後に SDK の sink から出力されないことを満たすこと
 - 初回の `RTCInitializeLogging(_:)` が `false` を返した場合の挙動と、他の WebRTC 利用者との初期化順序の制約が定義され、ドキュメントに記載されていること
 - `.github/workflows/e2e-test.yml` と同じ手順の E2E と TSAN が成功すること
 - 実機で「検証内容」の各項目を確認し、結果と検証環境を「解決方法」に記録していること
 - `THIRD_PARTY_LICENSES.md` が新しい `LICENSE.md` (`.build/artifacts/sora-ios-sdk/WebRTC/WebRTC.xcframework/LICENSE.md`) の全ライセンスを反映していること
-- `CHANGES.md` に m160.8195.0.1 への更新とログ移行の制約が記録されていること
+- `CHANGES.md` に m160.8195.0.1 への更新とログ移行の制約が記録され、既存の callback logger / `webRTCCallbackLogger` の記述が新しい実装に一致していること
 
 ## 解決方法
 
@@ -101,7 +101,8 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 - 既定の状態 (`setWebRTCLogLevel` を呼ばない) では WebRTC のログが出力されないこと
 - `Sora.setWebRTCLogLevel(.info)` で `yyyy-MM-dd HH:mm:ss libwebrtc INFO: ...` の形式のログが出力されること
 - `.verbose` / `.warning` / `.error` / `.none` に実行中に変更でき、変更後のレベルに応じて出力が絞り込まれること
-- `Sora.finish()` の後に sink が呼ばれても出力されないこと
+- severity を複数回変更しても sink の登録時の generation が変わらず、変更後の severity で出力が継続すること
+- `Sora.finish()` の後に sink が呼ばれても出力されず、`stop()` で generation が進むこと
 - release ビルドで stderr に同じログが二重に出力されないこと
 - `Sora.setWebRTCLogLevel(_:)` を `Sora.shared` より先に呼ぶ経路、`Sora.shared` を先に初期化してから `Sora.setWebRTCLogLevel(_:)` を呼ぶ経路、他の WebRTC 利用者が先に `RTCInitializeLogging(_:)` を呼ぶ経路の 3 つを確認し、ドキュメントの記載と一致すること
 - `SoraTests/SoraLoggerOwnerTests.swift` が成功すること
