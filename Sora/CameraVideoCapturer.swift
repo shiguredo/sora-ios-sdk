@@ -745,10 +745,11 @@ enum CameraQueueExecutor {
 /// 確認できないため、現行の挙動を前提とします)。
 ///
 /// 一方で `current` / `isRunning` / `format` / `frameRate` は owner の snapshot と
-/// resource テーブルから、`stream` は owner の resource テーブルから (弱参照のため
-/// capturer は `MediaStream` を保持しません)、`device` / `position` は instance の lock 付き
-/// storage から、`handlers` は型全体で共有する lock 付き storage から、`captureSession` は
-/// init で確定して以後差し替えない storage から読むため、任意のスレッドから呼べます。
+/// resource テーブルから、`stream` / `targetResolution` / `videoFitSettings` は owner の
+/// resource テーブルから (stream は弱参照のため capturer は `MediaStream` を保持しません)、
+/// `device` / `position` は instance の lock 付き storage から、`handlers` は型全体で共有する
+/// lock 付き storage から、`captureSession` は init で確定して以後差し替えない storage から
+/// 読むため、任意のスレッドから呼べます。
 /// `device` の setter も任意のスレッドから呼べるため、command の実行中に device を差し替えると、
 /// その command が読む device は差し替え前後で変わり得ます。
 /// `handlers` の get / set が排他するのは参照だけであり、返した `CameraVideoCapturerHandlers` が
@@ -980,8 +981,9 @@ public final class CameraVideoCapturer: Sendable {
   /// completion より前から frame callback を発生させることがあり、静的に再利用される
   /// front / back capturer に前回利用時の stream が残っていると、旧 stream へ frame が
   /// 送信されるためです。stream を先行設定し、start 失敗時は元の stream へ rollback します。
-  /// 連続実行時の競合は owner の state が持つ flip 実行中フラグで防ぎます。
-  /// 引数には CameraVideoCapturer.current を渡してください。
+  /// 切り替え元の `CameraSettings.width` / `height` / `fitMode` は切り替え先へ引き継ぎ、
+  /// start 失敗時は切り替え先の元の値へ戻します。連続実行時の競合は owner の state が持つ
+  /// flip 実行中フラグで防ぎます。引数には CameraVideoCapturer.current を渡してください。
   public static func flip(
     _ capturer: CameraVideoCapturer, completionHandler: @escaping ((Error?) -> Void)
   ) {
@@ -1094,6 +1096,17 @@ public final class CameraVideoCapturer: Sendable {
       let newStream = capturer.stream
       flip.stream = newStream
 
+      // 切り替え元の変換設定を切り替え先へ引き継ぐ。RTCCameraVideoCapturer は start の
+      // 完了前から frame callback を発生させることがあるため、start より前に設定する。
+      // 失敗時は切り替え先の元の値へ戻す。この apply と rollback は
+      // CameraVideoCaptureCoordinator の直列化区間で行い、CAS は適用後に別の writer が
+      // 値を変えた場合にその値を巻き戻さないための防御とする。
+      let originalVideoFit = flip.videoFitSettings
+      let flipVideoFitUpdate = CameraVideoCapturer.flipVideoFitSettingsUpdate(
+        source: capturer.videoFitSettings)
+      let appliedVideoFit = flipVideoFitUpdate.applied(to: originalVideoFit)
+      flip.applyVideoFitSettings(flipVideoFitUpdate)
+
       Logger.debug(
         type: .cameraVideoCapturer,
         message: "starting flip to \(flip.device)")
@@ -1108,6 +1121,9 @@ public final class CameraVideoCapturer: Sendable {
         if error != nil {
           // command が最後に書いた値が残っている場合だけ rollback する。
           owner.compareAndSetStream(newStream, to: originalStream, id: flip.id)
+          // start より前に設定した変換設定も、command が最後に書いた値の場合だけ戻す。
+          owner.compareAndSetVideoFitSettings(
+            appliedVideoFit, to: originalVideoFit, id: flip.id)
           Logger.error(
             type: .cameraVideoCapturer,
             message: "failed to flip capturer: \(String(describing: error))")
@@ -1227,6 +1243,46 @@ public final class CameraVideoCapturer: Sendable {
     set { CameraStateOwner.shared.setTargetResolution(newValue, id: id) }
   }
 
+  /// 送信する映像の出力サイズとフィットモード
+  ///
+  /// 接続側の開始・再開経路 (`PeerChannel` / `VideoHardMuteActor`) が毎回設定し、公開 API の
+  /// `start` / `restart` / `change` は直近の値を維持します。`flip()` は切り替え元の値を
+  /// 切り替え先へ引き継ぎ、start 失敗時は切り替え先の元の値へ戻します。
+  /// 値は `CameraStateOwner` が capturer ID ごとに保持し、lock 付きの resource テーブルから
+  /// 読み書きするため、任意のスレッドから呼べます。capturer の解放時に破棄されます。
+  /// 書き込みは `CameraVideoCaptureCoordinator` の直列化区間で行います。
+  internal var videoFitSettings: CameraVideoFitSettings? {
+    get { CameraStateOwner.shared.videoFitSettings(id: id) }
+    set { CameraStateOwner.shared.setVideoFitSettings(newValue, id: id) }
+  }
+
+  /// 変換設定の更新をこの capturer へ適用します。
+  ///
+  /// `.keep` は直近の設定を変更せず、`.set(nil)` は解除します。開始・再開 API の引数に
+  /// 単純な optional を使うと、`nil` が「変更しない」と「解除」の両方の意味になり得るため、
+  /// 更新方法を型で区別します。
+  ///
+  /// このメソッドは `CameraVideoCaptureCoordinator` の直列化区間で呼びます。start / restart /
+  /// flip の失敗時 rollback はこの直列化を前提にし、CAS は適用後に別の writer が値を変えた
+  /// 場合にその値を巻き戻さないための防御です。
+  internal func applyVideoFitSettings(_ update: CameraVideoFitSettingsUpdate) {
+    let current = videoFitSettings
+    let updated = update.applied(to: current)
+    if updated != current {
+      videoFitSettings = updated
+    }
+  }
+
+  /// `flip()` の切り替え先へ引き継ぐ変換設定の更新を返します。
+  ///
+  /// 切り替え元で出力サイズが未指定の場合も `nil` を明示的に設定します。`.keep` にすると
+  /// 切り替え先に残っている前回の設定がそのまま使われ、切り替え元と表示が変わります。
+  internal static func flipVideoFitSettingsUpdate(
+    source: CameraVideoFitSettings?
+  ) -> CameraVideoFitSettingsUpdate {
+    .set(source)
+  }
+
   /// native と delegate を保持する lock 付き storage
   private let nativeStorage: CameraNativeStorage
 
@@ -1279,7 +1335,9 @@ public final class CameraVideoCapturer: Sendable {
   /// カメラを起動します。
   ///
   /// 起動に成功した場合、接続時の目標解像度はクリアされ、`flip()` は現在のフォーマットの
-  /// 実寸を基準に解像度を選択します。
+  /// 実寸を基準に解像度を選択します。直近の `CameraSettings.width` / `height` / `fitMode`
+  /// は維持され、起動後のフレーム変換に使われます。この設定は Sora の接続設定
+  /// `CameraSettings` で指定するもので、`CameraVideoCapturer` を直接利用する場合は指定できません。
   ///
   /// このメソッドを実行すると、 `UIDevice` の
   /// `beginGeneratingDeviceOrientationNotifications()` が実行されます。
@@ -1435,6 +1493,9 @@ public final class CameraVideoCapturer: Sendable {
       // 停止完了の通知を停止成功として扱う)
       owner.handle(.stopCompleted(id: id, generation: generation))
       completionHandler(nil)
+      // 停止後は process-wide の変換用 pool を破棄する。static な front / back capturer は
+      // deinit されないため、capturer の解放時だけでなく停止時にも破棄する。
+      CameraVideoFit.releasePixelBufferPools()
       CameraVideoCapturer.handlers.onStop?(self)
     }
   }
@@ -1453,6 +1514,8 @@ public final class CameraVideoCapturer: Sendable {
   }
 
   /// 停止前と同じ設定でカメラを再起動します。
+  ///
+  /// 直近の `CameraSettings.width` / `height` / `fitMode` は変更しません。
   public func restart(completionHandler: @escaping ((Error?) -> Void)) {
     let coordinator = CameraVideoCaptureCoordinator.shared
     let completionBox = CameraOperationCompletionBox(completionHandler)
@@ -1537,6 +1600,7 @@ public final class CameraVideoCapturer: Sendable {
   /// カメラを停止後、指定されたパラメーターで起動します。
   ///
   /// 解像度を変更しても、`flip()` が使う接続時の目標解像度は変化しません。
+  /// 直近の `CameraSettings.width` / `height` / `fitMode` も変更しません。
   public func change(
     format: AVCaptureDevice.Format? = nil, frameRate: Int? = nil,
     completionHandler: @escaping ((Error?) -> Void)
@@ -1621,16 +1685,27 @@ extension CameraVideoCapturer {
   /// SDK のカメラキュー上で起動し、完了時のエラーを返します。
   ///
   /// `targetResolution` は start 成功時にだけ記録し、失敗時は変更しません。
+  /// `videoFit` は開始より前に適用します。`RTCCameraVideoCapturer` は start の完了前から
+  /// frame callback を発生させることがあるため、start 成功後に設定すると開始直後の
+  /// フレームが変換されません。接続側の経路は毎回 `.set` を渡し、公開 API は `.keep` を
+  /// 使って直近の設定を維持します。
+  ///
+  /// このメソッドは `CameraVideoCaptureCoordinator` の直列化区間で呼びます。失敗時の
+  /// 変換設定の rollback は、その直列化を前提にしています。
   func startForSDK(
     format: AVCaptureDevice.Format,
     frameRate: Int,
     senderStream: SenderStreamBox?,
     targetResolution: CameraSettings.Resolution?,
+    videoFit: CameraVideoFitSettingsUpdate = .keep,
     completionBeforeEvent: CameraOperationCompletionBox? = nil
   ) async -> Error? {
     await withCheckedContinuation { continuation in
       CameraQueueExecutor.async {
-        // start の完了前からフレームが届く場合があるため、先に送信先を設定する。
+        // start の完了前からフレームが届く場合があるため、変換設定と送信先を先に設定する。
+        let originalVideoFit = self.videoFitSettings
+        let appliedVideoFit = videoFit.applied(to: originalVideoFit)
+        self.applyVideoFitSettings(videoFit)
         let originalStream = self.stream
         if let senderStream {
           self.stream = senderStream.stream
@@ -1640,10 +1715,14 @@ extension CameraVideoCapturer {
           frameRate: frameRate,
           targetResolution: targetResolution
         ) { error in
-          if error != nil, let senderStream {
+          if error != nil {
             // command が最後に書いた値が残っている場合だけ rollback する。
-            CameraStateOwner.shared.compareAndSetStream(
-              senderStream.stream, to: originalStream, id: self.id)
+            CameraStateOwner.shared.compareAndSetVideoFitSettings(
+              appliedVideoFit, to: originalVideoFit, id: self.id)
+            if let senderStream {
+              CameraStateOwner.shared.compareAndSetStream(
+                senderStream.stream, to: originalStream, id: self.id)
+            }
           }
           completionBeforeEvent?(error)
           continuation.resume(returning: error)
@@ -1667,21 +1746,36 @@ extension CameraVideoCapturer {
   }
 
   /// SDK のカメラキュー上で再起動し、完了時のエラーを返します。
+  ///
+  /// `videoFit` は再開より前に適用します。接続側の `VideoHardMuteActor` は毎回 `.set` を
+  /// 渡し、公開 API は `.keep` を使って直近の設定を維持します。
+  ///
+  /// このメソッドは `CameraVideoCaptureCoordinator` の直列化区間で呼びます。失敗時の
+  /// 変換設定の rollback は、その直列化を前提にしています。
   func restartForSDK(
     senderStream: SenderStreamBox?,
+    videoFit: CameraVideoFitSettingsUpdate = .keep,
     completionBeforeEvent: CameraOperationCompletionBox? = nil
   ) async -> Error? {
     await withCheckedContinuation { continuation in
       CameraQueueExecutor.async {
+        // 再開の完了前からフレームが届く場合があるため、変換設定と送信先を先に設定する。
+        let originalVideoFit = self.videoFitSettings
+        let appliedVideoFit = videoFit.applied(to: originalVideoFit)
+        self.applyVideoFitSettings(videoFit)
         let originalStream = self.stream
         if let senderStream {
           self.stream = senderStream.stream
         }
         self.restartUncoordinated { error in
-          if error != nil, let senderStream {
+          if error != nil {
             // command が最後に書いた値が残っている場合だけ rollback する。
-            CameraStateOwner.shared.compareAndSetStream(
-              senderStream.stream, to: originalStream, id: self.id)
+            CameraStateOwner.shared.compareAndSetVideoFitSettings(
+              appliedVideoFit, to: originalVideoFit, id: self.id)
+            if let senderStream {
+              CameraStateOwner.shared.compareAndSetStream(
+                senderStream.stream, to: originalStream, id: self.id)
+            }
           }
           completionBeforeEvent?(error)
           continuation.resume(returning: error)
@@ -1775,6 +1869,23 @@ public struct CameraSettings: CustomStringConvertible, Sendable {
     }
   }
 
+  /// 送信するカメラ映像を出力サイズへ収める方法です。
+  ///
+  /// CSS の object-fit の `contain` / `cover` に相当します。
+  public enum FitMode: Sendable, Equatable {
+    /// 映像全体が出力サイズに収まるように拡大縮小し、余った領域を黒で埋めます。
+    ///
+    /// カメラの取得フォーマットと出力サイズの縦横比が一致しない場合、映像の上下または
+    /// 左右に黒い余白が入ります。
+    case contain
+
+    /// 出力サイズいっぱいになるように拡大縮小し、はみ出した部分を切り取ります。
+    ///
+    /// カメラの取得フォーマットと出力サイズの縦横比が一致しない場合、映像の上下または
+    /// 左右が中央基準で切り取られます。
+    case cover
+  }
+
   /// 希望する映像解像度。
   ///
   /// 可能な限りここで指定された値が尊重されますが、
@@ -1813,6 +1924,31 @@ public struct CameraSettings: CustomStringConvertible, Sendable {
   /// カメラ起動の有無
   public var isEnabled: Bool
 
+  /// 送信するカメラ映像の出力サイズの幅 (ピクセル)
+  ///
+  /// `height` と両方に 2 以上の偶数を指定した場合だけ有効です。片方だけの指定、1 以下、
+  /// 奇数は未指定として扱い、変換しません。`RTCVideoSource` はフレームの寸法を 2 の倍数に
+  /// 丸めるため、奇数や 1 は有効になりません。出力サイズは、カメラ映像を最終的に表示する向きで指定します。
+  /// カメラの取得フォーマットの選択 (`resolution`) には影響しません。変換する場合は
+  /// フレームごとに出力サイズのバッファを確保する (プールから取得する) ため、変換しない
+  /// 場合より CPU とメモリを使います。ここで指定したサイズは SDK が変換した直後のサイズであり、最終的な
+  /// エンコード解像度は送信設定 (`scaleResolutionDownTo` など) でさらに小さくなることが
+  /// あります。既定値は `nil` です。
+  public var width: Int32?
+
+  /// 送信するカメラ映像の出力サイズの高さ (ピクセル)
+  ///
+  /// `width` と両方に 2 以上の偶数を指定した場合だけ有効です。片方だけの指定、1 以下、
+  /// 奇数は未指定として扱い、変換しません。詳細は `width` を参照してください。
+  /// 既定値は `nil` です。
+  public var height: Int32?
+
+  /// 送信するカメラ映像を出力サイズへ収める方法
+  ///
+  /// `width` / `height` が有効でない場合は使われません。`contain` / `cover` とも、変換した
+  /// フレームは出力サイズの新しいバッファへ実体化してから送信します。既定値は `.cover` です。
+  public var fitMode: FitMode
+
   /// 文字列表現を返します。
   public var description: String {
     "\(resolution), \(frameRate)fps"
@@ -1827,17 +1963,791 @@ public struct CameraSettings: CustomStringConvertible, Sendable {
   /// - parameter deviceID: 使用するカメラの `AVCaptureDevice.uniqueID`。
   ///   指定した場合は `position` より優先されます。外部カメラは `position` で特定できないため、
   ///   `CameraVideoCapturer.devices` から取得した `uniqueID` を指定してください。
-  ///   既存の呼び出しとのソース互換を保つため、 `init` の最後に追加しています。
+  /// - parameter width: 送信するカメラ映像の出力サイズの幅。`height` と両方に 2 以上の
+  ///   偶数を指定した場合だけ有効です。片方だけの指定、1 以下、奇数は未指定として扱います。
+  ///   カメラ映像を最終的に表示する向きのサイズです。
+  /// - parameter height: 送信するカメラ映像の出力サイズの高さ。`width` と両方に 2 以上の
+  ///   偶数を指定した場合だけ有効です。片方だけの指定、1 以下、奇数は未指定として扱います。
+  /// - parameter fitMode: 送信するカメラ映像を出力サイズへ収める方法。`width` / `height` が
+  ///   有効でない場合は使われません。
+  ///
+  /// 既存の呼び出しとのソース互換を保つため、新しい引数は既存の引数の後に追加しています。
   public init(
     resolution: Resolution = .hd720p, frameRate: Int = 30,
     position: AVCaptureDevice.Position = .front, isEnabled: Bool = true,
-    deviceID: String? = nil
+    deviceID: String? = nil,
+    width: Int32? = nil, height: Int32? = nil, fitMode: FitMode = .cover
   ) {
     self.resolution = resolution
     self.frameRate = frameRate
     self.position = position
     self.isEnabled = isEnabled
     self.deviceID = deviceID
+    self.width = width
+    self.height = height
+    self.fitMode = fitMode
+  }
+
+  /// 変換に使う設定を返します。出力サイズが有効でない場合は `nil` です。
+  internal var videoFitSettings: CameraVideoFitSettings? {
+    CameraVideoFitSettings.resolve(width: width, height: height, fitMode: fitMode)
+  }
+}
+
+// MARK: - 送信する映像の出力サイズとフィットモード
+
+/// 送信するカメラ映像を出力サイズへ収める変換の設定です。
+///
+/// 出力サイズはカメラ映像を最終的に表示する向きで保持します。変換の計算では、バッファ座標系へ
+/// 入れ替えた値を使います。
+struct CameraVideoFitSettings: Equatable, Sendable {
+  /// 出力サイズの幅 (カメラ映像を最終的に表示する向き)
+  let width: Int32
+
+  /// 出力サイズの高さ (カメラ映像を最終的に表示する向き)
+  let height: Int32
+
+  /// 映像を出力サイズへ収める方法
+  let fitMode: CameraSettings.FitMode
+
+  /// 出力サイズとフィットモードの指定から設定を作ります。
+  ///
+  /// `width` / `height` の両方が 2 以上の偶数の場合だけ有効とし、片方だけの指定、1 以下、
+  /// 奇数は未指定として扱います。`RTCVideoSource` はフレームの寸法を 2 の倍数に丸めるため、
+  /// 奇数や 1 は無効な値として扱い、変換しません。
+  static func resolve(
+    width: Int32?, height: Int32?, fitMode: CameraSettings.FitMode
+  ) -> CameraVideoFitSettings? {
+    guard let width, let height, width >= 2, height >= 2,
+      width.isMultiple(of: 2), height.isMultiple(of: 2)
+    else {
+      return nil
+    }
+    return CameraVideoFitSettings(width: width, height: height, fitMode: fitMode)
+  }
+}
+
+/// 内部の開始・再開 API へ渡す、変換設定の更新方法です。
+///
+/// 単純な optional の `nil` を「変更しない」と「解除」の両方の意味に使わないため、
+/// 適用しない `.keep` と、設定する `.set` (解除は `nil`) を区別します。
+enum CameraVideoFitSettingsUpdate: Equatable, Sendable {
+  /// 直近の設定を変更しません。
+  case keep
+
+  /// 設定します。`nil` の場合は解除します。
+  case set(CameraVideoFitSettings?)
+
+  /// 現在の設定へ更新を適用した結果を返します。
+  func applied(to current: CameraVideoFitSettings?) -> CameraVideoFitSettings? {
+    switch self {
+    case .keep:
+      return current
+    case .set(let settings):
+      return settings
+    }
+  }
+}
+
+/// 送信するカメラ映像を出力サイズへ収める計算と変換です。
+///
+/// 計算 (`plan`) は実カメラや CoreVideo に依存しないため、`SoraTests` から既知の入力と
+/// 出力サイズを与えて検証できます。変換 (`convert`) はカメラ由来の `RTCCVPixelBuffer` だけを
+/// 対象とし、変換できない場合は引数のフレームをそのまま返します。cover / contain とも、
+/// 変換結果は出力サイズの新しい pixel buffer へ実体化してから `RTCVideoFrame` に載せます。
+/// `RTCCVPixelBuffer` の crop / adapted 情報だけを持つ view を `RTCVideoSource` へ渡すと、
+/// 再適応時に crop の座標系が崩れるためです。
+enum CameraVideoFit {
+  /// cover の切り取りと拡大縮小の指定です。
+  struct Cover: Equatable, Sendable {
+    /// 切り取り矩形の左上の x (バッファ座標系)
+    let offsetX: Int32
+
+    /// 切り取り矩形の左上の y (バッファ座標系)
+    let offsetY: Int32
+
+    /// 切り取り矩形の幅 (バッファ座標系)
+    let cropWidth: Int32
+
+    /// 切り取り矩形の高さ (バッファ座標系)
+    let cropHeight: Int32
+
+    /// 変換後のバッファの幅 (バッファ座標系)
+    let scaleWidth: Int32
+
+    /// 変換後のバッファの高さ (バッファ座標系)
+    let scaleHeight: Int32
+  }
+
+  /// contain の拡大縮小と配置の指定です。
+  struct Contain: Equatable, Sendable {
+    /// 出力バッファの幅 (バッファ座標系)
+    let bufferWidth: Int32
+
+    /// 出力バッファの高さ (バッファ座標系)
+    let bufferHeight: Int32
+
+    /// 拡大縮小した映像を置く位置の x (バッファ座標系)
+    ///
+    /// NV12 の色差の 2 画素単位に合わせて偶数へ丸めた値です。
+    let offsetX: Int32
+
+    /// 拡大縮小した映像を置く位置の y (バッファ座標系)
+    ///
+    /// NV12 の色差の 2 画素単位に合わせて偶数へ丸めた値です。
+    let offsetY: Int32
+
+    /// 拡大縮小した映像の幅 (バッファ座標系)
+    let fitWidth: Int32
+
+    /// 拡大縮小した映像の高さ (バッファ座標系)
+    let fitHeight: Int32
+  }
+
+  /// 変換の指定です。
+  enum Plan: Equatable, Sendable {
+    /// 切り取って拡大縮小します。
+    case cover(Cover)
+
+    /// 黒い出力バッファの中央へ収めます。
+    case contain(Contain)
+  }
+
+  /// 回転によって表示サイズの幅と高さが入れ替わるかを返します。
+  private static func rotationSwapsDisplaySize(_ rotation: RTCVideoRotation) -> Bool {
+    switch rotation {
+    case ._90, ._270:
+      return true
+    case ._0, ._180:
+      return false
+    @unknown default:
+      return false
+    }
+  }
+
+  /// バッファ座標系の幅と高さです。
+  struct Size: Equatable, Sendable {
+    /// 幅
+    let width: Int32
+
+    /// 高さ
+    let height: Int32
+  }
+
+  /// 入力フレームのサイズと出力サイズから変換の指定を計算します。
+  ///
+  /// `input` はバッファ座標系 (`RTCVideoFrame.width` / `height`)、`target` はカメラ映像を
+  /// 最終的に表示する向きのサイズです。出力サイズは表示向きで指定されるため、バッファ座標系の
+  /// 出力サイズは `rotation` が 90 / 270 の場合は幅と高さを入れ替えて求めます。
+  ///
+  /// 入力と出力のどちらかのサイズが正の値でない場合は `nil` を返します。
+  static func plan(
+    input: Size,
+    rotation: RTCVideoRotation,
+    target: Size,
+    fitMode: CameraSettings.FitMode
+  ) -> Plan? {
+    guard input.width > 0, input.height > 0, target.width > 0, target.height > 0 else {
+      return nil
+    }
+    let bufferWidth = rotationSwapsDisplaySize(rotation) ? target.height : target.width
+    let bufferHeight = rotationSwapsDisplaySize(rotation) ? target.width : target.height
+
+    // 入力と出力の縦横比を掛け算で比較する。割り算の丸めで大小が入れ替わらないようにする。
+    let inputAspect = Int64(input.width) * Int64(bufferHeight)
+    let outputAspect = Int64(input.height) * Int64(bufferWidth)
+
+    switch fitMode {
+    case .cover:
+      let cropWidth: Int32
+      let cropHeight: Int32
+      if inputAspect > outputAspect {
+        // 入力の方が横長: 高さを全て使い、幅を出力の縦横比に合わせて切り取る。
+        cropHeight = input.height
+        cropWidth = clamped(
+          roundedRatio(Int64(input.height) * Int64(bufferWidth), Int64(bufferHeight)),
+          lower: 1,
+          upper: Int64(input.width))
+      } else {
+        // 入力の方が縦長 (または同じ): 幅を全て使い、高さを出力の縦横比に合わせて切り取る。
+        cropWidth = input.width
+        cropHeight = clamped(
+          roundedRatio(Int64(input.width) * Int64(bufferHeight), Int64(bufferWidth)),
+          lower: 1,
+          upper: Int64(input.height))
+      }
+      return .cover(
+        Cover(
+          offsetX: (input.width - cropWidth) / 2,
+          offsetY: (input.height - cropHeight) / 2,
+          cropWidth: cropWidth,
+          cropHeight: cropHeight,
+          scaleWidth: bufferWidth,
+          scaleHeight: bufferHeight))
+    case .contain:
+      let fitWidth: Int32
+      let fitHeight: Int32
+      if inputAspect >= outputAspect {
+        // 入力の方が横長: 幅を出力の幅に合わせ、高さを縦横比から求める。
+        fitWidth = bufferWidth
+        fitHeight = clamped(
+          roundedRatio(Int64(bufferWidth) * Int64(input.height), Int64(input.width)),
+          lower: 1,
+          upper: Int64(bufferHeight))
+      } else {
+        // 入力の方が縦長: 高さを出力の高さに合わせ、幅を縦横比から求める。
+        fitHeight = bufferHeight
+        fitWidth = clamped(
+          roundedRatio(Int64(bufferHeight) * Int64(input.width), Int64(input.height)),
+          lower: 1,
+          upper: Int64(bufferWidth))
+      }
+      // NV12 の色差は 2x2 のルーマ単位で配置されるため、開始位置を偶数へ丸める。
+      // 奇数 offset のままコピーすると、fit が偶数のときに最後の色差行 / 列が 1 つ欠ける。
+      let offsetX = ((bufferWidth - fitWidth) / 2) & ~Int32(1)
+      let offsetY = ((bufferHeight - fitHeight) / 2) & ~Int32(1)
+      return .contain(
+        Contain(
+          bufferWidth: bufferWidth,
+          bufferHeight: bufferHeight,
+          offsetX: offsetX,
+          offsetY: offsetY,
+          fitWidth: fitWidth,
+          fitHeight: fitHeight))
+    }
+  }
+
+  /// 分子 / 分母を四捨五入した整数を返します。
+  private static func roundedRatio(_ numerator: Int64, _ denominator: Int64) -> Int64 {
+    (numerator + denominator / 2) / denominator
+  }
+
+  /// 値を指定した範囲に収めた `Int32` を返します。
+  private static func clamped(_ value: Int64, lower: Int64, upper: Int64) -> Int32 {
+    Int32(min(max(value, lower), upper))
+  }
+}
+
+// MARK: - フレームの変換
+
+extension CameraVideoFit {
+  /// 変換設定に従ってカメラフレームを変換します。
+  ///
+  /// 出力サイズが未指定の場合と、変換できないフレーム (カメラ由来の `RTCCVPixelBuffer`
+  /// ではないフレームや未対応のピクセルフォーマット) の場合は、引数のフレームをそのまま
+  /// 返します。変換に失敗した場合もフレームを破棄せず、そのまま返します。
+  static func convert(
+    _ frame: RTCVideoFrame,
+    settings: CameraVideoFitSettings?
+  ) -> RTCVideoFrame {
+    guard let settings else {
+      return frame
+    }
+    guard let buffer = frame.buffer as? RTCCVPixelBuffer else {
+      Logger.debug(
+        type: .cameraVideoCapturer,
+        message: "skip video fit: frame buffer is not RTCCVPixelBuffer")
+      return frame
+    }
+    guard
+      let plan = plan(
+        input: Size(width: frame.width, height: frame.height),
+        rotation: frame.rotation,
+        target: Size(width: settings.width, height: settings.height),
+        fitMode: settings.fitMode)
+    else {
+      Logger.error(
+        type: .cameraVideoCapturer,
+        message: "failed to plan video fit for \(frame.width)x\(frame.height)")
+      return frame
+    }
+    switch plan {
+    case .cover(let cover):
+      return coverFrame(frame, buffer: buffer, cover: cover)
+    case .contain(let contain):
+      return containFrame(frame, buffer: buffer, contain: contain)
+    }
+  }
+
+  /// cover の指定でフレームを切り取って拡大縮小します。
+  ///
+  /// adapted view をそのまま返さず、出力サイズの新しい pixel buffer へ実体化します。
+  private static func coverFrame(
+    _ frame: RTCVideoFrame,
+    buffer: RTCCVPixelBuffer,
+    cover: Cover
+  ) -> RTCVideoFrame {
+    // cropAndScale は `RTCVideoFrameBuffer` の任意実装のため、プロトコル経由で呼ぶ。
+    let frameBuffer: any RTCVideoFrameBuffer = buffer
+    guard
+      let adapted = frameBuffer.cropAndScale?(
+        with: cover.offsetX,
+        offsetY: cover.offsetY,
+        cropWidth: cover.cropWidth,
+        cropHeight: cover.cropHeight,
+        scaleWidth: cover.scaleWidth,
+        scaleHeight: cover.scaleHeight),
+      let adaptedBuffer = adapted as? RTCCVPixelBuffer
+    else {
+      Logger.error(
+        type: .cameraVideoCapturer,
+        message: "failed to crop and scale camera frame for cover")
+      return frame
+    }
+    guard
+      let output = CameraVideoPixelBuffer.makeCoverBuffer(
+        source: adaptedBuffer,
+        width: Int(cover.scaleWidth),
+        height: Int(cover.scaleHeight))
+    else {
+      Logger.error(
+        type: .cameraVideoCapturer,
+        message: "failed to materialize camera frame for cover")
+      return frame
+    }
+    return RTCVideoFrame(
+      buffer: RTCCVPixelBuffer(pixelBuffer: output),
+      rotation: frame.rotation,
+      timeStampNs: frame.timeStampNs)
+  }
+
+  /// contain の指定で黒い出力バッファの中央へ映像を収めます。
+  private static func containFrame(
+    _ frame: RTCVideoFrame,
+    buffer: RTCCVPixelBuffer,
+    contain: Contain
+  ) -> RTCVideoFrame {
+    guard
+      let output = CameraVideoPixelBuffer.makeContainBuffer(
+        source: buffer.pixelBuffer,
+        contain: contain)
+    else {
+      Logger.error(
+        type: .cameraVideoCapturer,
+        message: "failed to compose camera frame for contain")
+      return frame
+    }
+    return RTCVideoFrame(
+      buffer: RTCCVPixelBuffer(pixelBuffer: output),
+      rotation: frame.rotation,
+      timeStampNs: frame.timeStampNs)
+  }
+
+  /// 変換用の pixel buffer pool を破棄します。
+  ///
+  /// カメラの解放時に呼び出し、プールが保持する pixel buffer を長時間残さないようにします。
+  static func releasePixelBufferPools() {
+    CameraVideoPixelBuffer.releasePools()
+  }
+}
+
+// MARK: - cover / contain の出力バッファ
+
+/// cover / contain の出力バッファを作り、変換結果を実体化する CoreVideo の実装です。
+///
+/// 出力バッファは `CVPixelBufferPool` から都度取得します。`MediaStream.send(videoFrame:)` は
+/// 非同期で配送し、`StreamFrameOwner` が最大 4 フレームを滞留させることがあるため、
+/// 単一のバッファを使い回すと配送待ちやエンコード中の前フレームの画素データを上書きします。
+private enum CameraVideoPixelBuffer {
+  /// 出力バッファの最小数。StreamFrameOwner の滞留上限 4、変換中の 1、余裕 1。
+  private static let outputBufferMinimumCount = 6
+
+  /// フィットバッファの最小数。出力 1 と拡大縮小中の 1。
+  private static let fitBufferMinimumCount = 2
+
+  /// cover / contain で変換できるピクセルフォーマットかを返します。
+  ///
+  /// 420v / 420f / BGRA / 32ARGB を対象にします。
+  static func supports(_ pixelFormat: OSType) -> Bool {
+    switch pixelFormat {
+    case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+      kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+      kCVPixelFormatType_32BGRA,
+      kCVPixelFormatType_32ARGB:
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// cover の出力バッファを作り、切り取りと拡大縮小を実体化します。
+  ///
+  /// `source` は `cropAndScaleWith` が返す view で、元の pixel buffer と crop 情報を
+  /// 保持しています。`cropAndScaleTo` はその crop 情報を使って元の pixel buffer から
+  /// 読み出し、指定サイズの出力バッファへ書き込みます。
+  ///
+  /// 失敗した場合は `nil` を返します。呼び出し側はフレームを破棄せず、元のフレームを
+  /// そのまま送信します。
+  static func makeCoverBuffer(
+    source: RTCCVPixelBuffer,
+    width: Int,
+    height: Int
+  ) -> CVPixelBuffer? {
+    let pixelFormat = CVPixelBufferGetPixelFormatType(source.pixelBuffer)
+    guard supports(pixelFormat) else {
+      return nil
+    }
+    guard
+      let output = CameraPixelBufferPoolTable.shared.makeBuffer(
+        width: width,
+        height: height,
+        pixelFormat: pixelFormat,
+        minimumBufferCount: outputBufferMinimumCount)
+    else {
+      return nil
+    }
+    guard cropAndScale(source, to: output) else {
+      return nil
+    }
+    return output
+  }
+
+  /// contain の出力バッファを作り、指定サイズへ拡大縮小した映像を中央へ合成します。
+  ///
+  /// 失敗した場合は `nil` を返します。呼び出し側はフレームを破棄せず、元のフレームを
+  /// そのまま送信します。
+  static func makeContainBuffer(
+    source: CVPixelBuffer,
+    contain: CameraVideoFit.Contain
+  ) -> CVPixelBuffer? {
+    let pixelFormat = CVPixelBufferGetPixelFormatType(source)
+    guard supports(pixelFormat) else {
+      return nil
+    }
+    let outputWidth = Int(contain.bufferWidth)
+    let outputHeight = Int(contain.bufferHeight)
+    let fitWidth = Int(contain.fitWidth)
+    let fitHeight = Int(contain.fitHeight)
+    guard
+      let output = CameraPixelBufferPoolTable.shared.makeBuffer(
+        width: outputWidth,
+        height: outputHeight,
+        pixelFormat: pixelFormat,
+        minimumBufferCount: outputBufferMinimumCount),
+      let fit = CameraPixelBufferPoolTable.shared.makeBuffer(
+        width: fitWidth,
+        height: fitHeight,
+        pixelFormat: pixelFormat,
+        minimumBufferCount: fitBufferMinimumCount)
+    else {
+      return nil
+    }
+    guard fillBlack(output, pixelFormat: pixelFormat) else {
+      return nil
+    }
+    guard scale(source: source, to: fit) else {
+      return nil
+    }
+    guard copy(from: fit, to: output, contain: contain) else {
+      return nil
+    }
+    return output
+  }
+
+  /// 変換用の pixel buffer pool をすべて破棄します。
+  static func releasePools() {
+    CameraPixelBufferPoolTable.shared.removeAll()
+  }
+
+  /// 出力バッファ全体を黒で塗ります。
+  ///
+  /// NV12 の黒は video range では Y=16 / UV=128、full range では Y=0 / UV=128 です。
+  /// ロックや plane の取得に失敗した場合は `false` を返します。
+  private static func fillBlack(_ pixelBuffer: CVPixelBuffer, pixelFormat: OSType) -> Bool {
+    guard CVPixelBufferLockBaseAddress(pixelBuffer, []) == kCVReturnSuccess else {
+      return false
+    }
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+    switch pixelFormat {
+    case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+      kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+      guard CVPixelBufferGetPlaneCount(pixelBuffer) == 2 else {
+        return false
+      }
+      let yValue =
+        pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ? Int32(16) : Int32(0)
+      for plane in 0..<CVPixelBufferGetPlaneCount(pixelBuffer) {
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, plane) else {
+          return false
+        }
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, plane)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, plane)
+        memset(base, plane == 0 ? yValue : 128, stride * height)
+      }
+      return true
+    case kCVPixelFormatType_32BGRA, kCVPixelFormatType_32ARGB:
+      guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+        return false
+      }
+      let stride = CVPixelBufferGetBytesPerRow(pixelBuffer)
+      let height = CVPixelBufferGetHeight(pixelBuffer)
+      // BGRA のメモリ順は B, G, R, A、ARGB は A, R, G, B。不透明な黒は little-endian の
+      // UInt32 でそれぞれ 0xFF000000 / 0x000000FF になる。
+      let value: UInt32 =
+        pixelFormat == kCVPixelFormatType_32BGRA ? 0xFF00_0000 : 0x0000_00FF
+      let pixels = base.assumingMemoryBound(to: UInt32.self)
+      let pixelsPerRow = stride / MemoryLayout<UInt32>.size
+      for row in 0..<height {
+        for column in 0..<pixelsPerRow {
+          pixels[row * pixelsPerRow + column] = value
+        }
+      }
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// 入力全体を出力バッファのサイズへ拡大縮小して書き込みます。
+  private static func scale(source: CVPixelBuffer, to destination: CVPixelBuffer) -> Bool {
+    // frame の buffer が crop 情報を持っていても、入力全体を対象にするため包み直す。
+    let sourceBuffer = RTCCVPixelBuffer(pixelBuffer: source)
+    return cropAndScale(sourceBuffer, to: destination)
+  }
+
+  /// 指定した view の crop 情報を使って出力バッファへ拡大縮小します。
+  ///
+  /// `cropAndScaleTo` は NV12 の場合に一時バッファを必要とするため、必要なサイズを
+  /// 問い合わせて確保します。BGRA / ARGB は一時バッファが不要です。
+  private static func cropAndScale(
+    _ source: RTCCVPixelBuffer,
+    to destination: CVPixelBuffer
+  ) -> Bool {
+    let width = Int32(CVPixelBufferGetWidth(destination))
+    let height = Int32(CVPixelBufferGetHeight(destination))
+    let tempBufferSize = source.bufferSizeForCroppingAndScaling(
+      toWidth: width, height: height)
+    if tempBufferSize > 0 {
+      let tempBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: Int(tempBufferSize))
+      defer { tempBuffer.deallocate() }
+      return source.cropAndScale(to: destination, withTempBuffer: tempBuffer)
+    }
+    return source.cropAndScale(to: destination, withTempBuffer: nil)
+  }
+
+  /// 拡大縮小した映像を出力バッファの指定位置へコピーします。
+  ///
+  /// ピクセルフォーマットごとに plane の構造が異なるため、Y / UV / BGRA / ARGB を個別に扱います。
+  /// NV12 の UV plane は 2 バイトで 1 つの色差を表すため、幅を 2 の倍数に丸めてコピーします。
+  /// contain の開始位置は plan で偶数へ丸めていますが、念のため色差だけ 2 バイト単位の
+  /// 境界へ丸めてコピーします。
+  private static func copy(
+    from source: CVPixelBuffer,
+    to destination: CVPixelBuffer,
+    contain: CameraVideoFit.Contain
+  ) -> Bool {
+    let pixelFormat = CVPixelBufferGetPixelFormatType(source)
+    guard pixelFormat == CVPixelBufferGetPixelFormatType(destination) else {
+      return false
+    }
+    guard CVPixelBufferLockBaseAddress(source, .readOnly) == kCVReturnSuccess else {
+      return false
+    }
+    defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
+    guard CVPixelBufferLockBaseAddress(destination, []) == kCVReturnSuccess else {
+      return false
+    }
+    defer { CVPixelBufferUnlockBaseAddress(destination, []) }
+
+    let offsetX = Int(contain.offsetX)
+    let offsetY = Int(contain.offsetY)
+    let width = Int(contain.fitWidth)
+    let height = Int(contain.fitHeight)
+    switch pixelFormat {
+    case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+      kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+      guard
+        let sourceY = CVPixelBufferGetBaseAddressOfPlane(source, 0),
+        let sourceUV = CVPixelBufferGetBaseAddressOfPlane(source, 1),
+        let destinationY = CVPixelBufferGetBaseAddressOfPlane(destination, 0),
+        let destinationUV = CVPixelBufferGetBaseAddressOfPlane(destination, 1)
+      else {
+        return false
+      }
+      copyRows(
+        RowCopy(
+          source: sourceY,
+          sourceStride: CVPixelBufferGetBytesPerRowOfPlane(source, 0),
+          destination: destinationY,
+          destinationStride: CVPixelBufferGetBytesPerRowOfPlane(destination, 0),
+          byteCount: width,
+          rowCount: height,
+          x: offsetX,
+          y: offsetY))
+      copyRows(
+        RowCopy(
+          source: sourceUV,
+          sourceStride: CVPixelBufferGetBytesPerRowOfPlane(source, 1),
+          destination: destinationUV,
+          destinationStride: CVPixelBufferGetBytesPerRowOfPlane(destination, 1),
+          byteCount: ((width + 1) / 2) * 2,
+          rowCount: (height + 1) / 2,
+          x: (offsetX / 2) * 2,
+          y: offsetY / 2))
+    case kCVPixelFormatType_32BGRA, kCVPixelFormatType_32ARGB:
+      // BGRA / ARGB は 4 バイト / ピクセルのままコピーする。
+      guard
+        let sourceBase = CVPixelBufferGetBaseAddress(source),
+        let destinationBase = CVPixelBufferGetBaseAddress(destination)
+      else {
+        return false
+      }
+      copyRows(
+        RowCopy(
+          source: sourceBase,
+          sourceStride: CVPixelBufferGetBytesPerRow(source),
+          destination: destinationBase,
+          destinationStride: CVPixelBufferGetBytesPerRow(destination),
+          byteCount: width * 4,
+          rowCount: height,
+          x: offsetX * 4,
+          y: offsetY))
+    default:
+      return false
+    }
+    return true
+  }
+
+  /// 行ごとにコピーする範囲です。
+  private struct RowCopy {
+    /// コピー元の先頭
+    let source: UnsafeMutableRawPointer
+
+    /// コピー元の行のバイト数
+    let sourceStride: Int
+
+    /// コピー先の先頭
+    let destination: UnsafeMutableRawPointer
+
+    /// コピー先の行のバイト数
+    let destinationStride: Int
+
+    /// 1 行にコピーするバイト数
+    let byteCount: Int
+
+    /// コピーする行数
+    let rowCount: Int
+
+    /// コピー先の x オフセット (バイト)
+    let x: Int
+
+    /// コピー先の y オフセット (行)
+    let y: Int
+  }
+
+  /// 行ごとにバイト列をコピーします。
+  ///
+  /// 呼び出し側が lock したバッファのポインタを渡す前提です。`byteCount` または
+  /// `rowCount` が 0 以下の場合は何もしません。
+  private static func copyRows(_ copy: RowCopy) {
+    guard copy.byteCount > 0, copy.rowCount > 0 else {
+      return
+    }
+    for row in 0..<copy.rowCount {
+      memcpy(
+        copy.destination + (copy.y + row) * copy.destinationStride + copy.x,
+        copy.source + row * copy.sourceStride,
+        copy.byteCount)
+    }
+  }
+}
+
+/// `CVPixelBufferPool` をサイズとピクセルフォーマットごとに保持します。
+///
+/// cover / contain の出力バッファと、拡大縮小の書き込み先をプールから取得し、
+/// 参照がなくなったバッファを再利用します。同じサイズ・フォーマット・最小バッファ数の
+/// プールを全フレームで共有します。
+///
+/// プールはカメラの解放時に `CameraStateOwner.release` から破棄され、変換済みの
+/// pixel buffer を長時間保持しません。`@unchecked Sendable` としているのは、可変状態が
+/// `pools` だけで、その読み書きをすべて `lock` で排他しているためです。
+private final class CameraPixelBufferPoolTable: @unchecked Sendable {
+  static let shared = CameraPixelBufferPoolTable()
+
+  private struct Key: Hashable {
+    let width: Int
+    let height: Int
+    let pixelFormat: OSType
+    let minimumBufferCount: Int
+  }
+
+  private let lock = NSLock()
+  private var pools: [Key: CVPixelBufferPool] = [:]
+
+  /// プールから pixel buffer を取得します。
+  ///
+  /// プールの生成に失敗した場合は `nil` を返します。
+  func makeBuffer(
+    width: Int,
+    height: Int,
+    pixelFormat: OSType,
+    minimumBufferCount: Int
+  ) -> CVPixelBuffer? {
+    let key = Key(
+      width: width,
+      height: height,
+      pixelFormat: pixelFormat,
+      minimumBufferCount: minimumBufferCount)
+    lock.lock()
+    defer { lock.unlock() }
+    let pool: CVPixelBufferPool?
+    if let cached = pools[key] {
+      pool = cached
+    } else {
+      pool = Self.makePool(
+        width: width,
+        height: height,
+        pixelFormat: pixelFormat,
+        minimumBufferCount: minimumBufferCount)
+      pools[key] = pool
+    }
+    guard let pool else {
+      return nil
+    }
+    // CoreVideo の pool は可変オブジェクトのため、buffer の生成も lock 内で行う。
+    var buffer: CVPixelBuffer?
+    let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
+    guard status == kCVReturnSuccess else {
+      return nil
+    }
+    return buffer
+  }
+
+  /// 保持しているプールをすべて破棄します。
+  ///
+  /// プールを破棄しても、すでに frame が保持している pixel buffer は解放されません。
+  func removeAll() {
+    lock.lock()
+    defer { lock.unlock() }
+    pools.removeAll()
+  }
+
+  /// ピクセルバッファを再利用するプールを作ります。
+  private static func makePool(
+    width: Int,
+    height: Int,
+    pixelFormat: OSType,
+    minimumBufferCount: Int
+  ) -> CVPixelBufferPool? {
+    let pixelBufferAttributes: [String: Any] = [
+      kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
+      kCVPixelBufferWidthKey as String: width,
+      kCVPixelBufferHeightKey as String: height,
+      kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+    ]
+    let poolAttributes: [String: Any] = [
+      kCVPixelBufferPoolMinimumBufferCountKey as String: minimumBufferCount
+    ]
+    var pool: CVPixelBufferPool?
+    let status = CVPixelBufferPoolCreate(
+      kCFAllocatorDefault,
+      poolAttributes as CFDictionary,
+      pixelBufferAttributes as CFDictionary,
+      &pool)
+    guard status == kCVReturnSuccess else {
+      return nil
+    }
+    return pool
   }
 }
 
@@ -1858,7 +2768,12 @@ private class CameraVideoCapturerDelegate: NSObject, RTCVideoCapturerDelegate {
       Logger.debug(type: .cameraVideoCapturer, message: "cameraVideoCapturer is nil")
       return
     }
-    let frame = VideoFrame.native(capturer: capturer, frame: nativeFrame)
+    // 出力サイズが指定されている場合は、回転を考慮して変換してから onCapture へ渡す。
+    // 変換できない場合はフレームを破棄せず、そのまま渡す。
+    let convertedFrame = CameraVideoFit.convert(
+      nativeFrame,
+      settings: cameraVideoCapturer.videoFitSettings)
+    let frame = VideoFrame.native(capturer: capturer, frame: convertedFrame)
     if let editedFrame = CameraVideoCapturer.handlers.onCapture?(cameraVideoCapturer, frame) {
       cameraVideoCapturer.stream?.send(videoFrame: editedFrame)
     } else {
@@ -1923,6 +2838,10 @@ extension CameraSettings.Resolution: Codable {
 public class CameraVideoCapturerHandlers {
   /// 生成された映像フレームを受け取ります。
   /// 返した映像フレームがストリームに渡されます。
+  ///
+  /// `CameraSettings.width` / `height` / `fitMode` が有効な場合は、変換できたフレームが
+  /// 渡されます。変換できないフレーム (未対応のピクセルフォーマットなど) は元のフレームが
+  /// 渡されます。返したフレームには変換を再適用せず、そのフレームをそのまま送信します。
   ///
   /// このクロージャーは libwebrtc の capture session queue 上で、`MediaStream.send(videoFrame:)` の
   /// ingress より前に呼ばれます。ingress 以降の処理 (`VideoFilter` の実行と `RTCVideoSource` への

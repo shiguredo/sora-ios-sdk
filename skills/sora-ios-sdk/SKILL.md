@@ -210,7 +210,7 @@ Sora.setWebRTCLogLevel(.info)
 | `videoEnabled` | `Bool` | 映像の可否 (デフォルト `true`) |
 | `videoCodec` | `VideoCodec` | `.default` (VP9) / `.vp8` / `.vp9` / `.h264` / `.h265` / `.av1` |
 | `videoBitRate` | `Int?` | 映像ビットレート |
-| `cameraSettings` | `CameraSettings` | 解像度・フレームレート・カメラ位置・起動有無・外部カメラの `deviceID` |
+| `cameraSettings` | `CameraSettings` | 解像度・フレームレート・カメラ位置・起動有無・外部カメラの `deviceID`・送信する映像の出力サイズとフィットモード |
 | `initialCameraEnabled` | `Bool` | 接続時のカメラ起動 (デフォルト `true`) |
 | `videoVp9Params` / `videoAv1Params` / `videoH264Params` / `videoH265Params` | `Encodable?` | コーデック固有パラメーター。`videoCodec` と一致するときだけ送信される |
 
@@ -411,15 +411,29 @@ let result = Sora.shared.setAudioMode(.videoChat)
 
 ### カメラ設定
 
-`CameraSettings` で解像度・フレームレート・カメラ位置・起動有無・`deviceID` を指定する。
+`CameraSettings` で解像度・フレームレート・カメラ位置・起動有無・`deviceID`・送信するカメラ映像の出力サイズとフィットモードを指定する。
 
 ```swift
 config.cameraSettings = CameraSettings(
   resolution: .hd720p,
   frameRate: 30,
   position: .front,
-  isEnabled: true)
+  isEnabled: true,
+  width: 720,
+  height: 1280,
+  fitMode: .contain)
 ```
+
+`width` / `height` は送信するカメラ映像の出力サイズ (ピクセル) で、カメラ映像を最終的に表示する向きで指定する。両方に 2 以上の偶数を指定した場合だけ有効になり、片方だけの指定、1 以下、奇数は未指定として扱う。`RTCVideoSource` はフレームの寸法を 2 の倍数に丸めるため、奇数や 1 は有効にならない。`resolution` はカメラの取得フォーマットの選択にだけ使い、出力サイズには影響しない。
+
+`fitMode` は `.contain` と `.cover` の 2 種類で、既定値は `.cover`。
+
+- `.contain`: 映像全体が出力サイズに収まるように拡大縮小し、余った領域を黒で埋める
+- `.cover`: 出力サイズいっぱいになるように拡大縮小し、はみ出した部分を中央基準で切り取る
+
+出力サイズを指定しない場合は変換せず、カメラの取得フォーマットのサイズをそのまま送信する。これは既定の挙動である。設定は接続時のカメラ起動、ハードミュート解除時の再開、`CameraVideoCapturer.flip(_:completionHandler:)` をまたいで維持される。公開 API の `start` / `restart` / `change` は直近の設定を維持するため、直前の接続で指定した出力サイズとフィットモードが適用される。接続中に出力サイズやフィットモードを変更する API は無い。
+
+`contain` / `cover` とも、変換したフレームは出力サイズの新しいバッファへ実体化してから送信する。変換する場合はフレームごとに出力サイズのバッファを確保する (プールから取得する) ため、変換しない場合より CPU とメモリを使う。`width` / `height` は SDK が変換した直後のサイズであり、最終的なエンコード解像度は送信設定 (`scaleResolutionDownTo` など) でさらに小さくなることがある。
 
 iPadOS 17.0 以降の USB-C 搭載 iPad では、USB 接続の外部カメラ (UVC) を映像入力として使える。外部カメラは `AVCaptureDevice.position` が `.unspecified` になるため、`position` ではなく `CameraVideoCapturer.devices` から取得した `AVCaptureDevice.uniqueID` を `deviceID` に指定する。`deviceID` を指定した場合は `position` より優先される。`deviceID` に一致するカメラが見つからない場合は、`position` にフォールバックせずカメラを起動しない。接続経路ではエラーログだけを出力し、接続自体は成功して映像が送信されない状態になるため、接続前に `CameraVideoCapturer.devices` で `deviceID` を確認する。ハードミュート解除の経路では `SoraError.cameraError` を返す。
 
@@ -654,7 +668,7 @@ SDK が公開型に `Sendable` 準拠を追加しているため、利用側で�
   - 設定: `MediaConstraints` / `DegradationPreference` / `SDPSemantics` / `ICETransportPolicy` / `Configuration.Spotlight` / `ForwardingFilterRuleField` / `ForwardingFilterRuleOperator` / `ForwardingFilterAction` / `ForwardingFilterRule`
   - 接続と切断: `ConnectionState` / `ConnectionTask.State` / `SoraCloseEvent` / `Sora` / `SoraHandlers`
   - 音声: `AudioMode` / `AudioOutput`
-  - カメラ: `CameraSettings` / `CameraSettings.Resolution` / `CameraVideoCapturer`
+  - カメラ: `CameraSettings` / `CameraSettings.Resolution` / `CameraSettings.FitMode` / `CameraVideoCapturer`
   - ログ: `LogType` / `LogLevel` / `Log` / `Logger.Group` / `Logger`
   - 映像表示: `VideoViewConnectionMode`
   - WebSocket とシグナリング: `WebSocketMessage` / `SignalingAnswer` / `SignalingUpdate` / `SignalingReOffer` / `SignalingReAnswer` / `SignalingSwitched` / `SignalingRedirect` / `SignalingClose` / `SignalingPing` / `SignalingPong` / `SignalingDisconnect`

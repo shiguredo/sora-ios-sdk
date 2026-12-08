@@ -12,7 +12,7 @@ import XCTest
 // - 画面キャプチャの drain は ScreenCaptureFrameGenerationTests で使います。
 // - owner の観測 (`ownerForTesting` / `drainOwnerAndMainQueue`) と観測用の実装
 //   (`RecordingVideoFilter` / `RecordingVideoRenderer` / `SynchronousFilterGate`) は
-//   StreamFrameOwner 系テスト専用です。
+//   StreamFrameOwner と CameraVideoFit のテストで共有します。
 
 /// テストで共通利用する `Configuration` を構築します。
 func makeTestConfiguration() -> Configuration {
@@ -318,6 +318,12 @@ final class RecordingVideoRenderer: VideoRenderer {
   /// 各 callback が main queue 上で呼ばれたかどうかです。
   private var recordedOnMainThread: [Bool] = []
 
+  /// 記録した frame の一覧です。
+  private var recordedVideoFrames: [RTCVideoFrame] = []
+
+  /// frame の配送時に呼ばれる callback です。テスト側の待ち合わせに使います。
+  var onRender: ((VideoFrame?) -> Void)?
+
   /// 記録した callback の一覧です。
   var callbacks: [Callback] {
     lock.lock()
@@ -330,6 +336,13 @@ final class RecordingVideoRenderer: VideoRenderer {
     lock.lock()
     defer { lock.unlock() }
     return recordedOnMainThread
+  }
+
+  /// 記録した frame の一覧です。
+  var videoFrames: [RTCVideoFrame] {
+    lock.lock()
+    defer { lock.unlock() }
+    return recordedVideoFrames
   }
 
   /// 配送された frame の数です (`.render` の件数)。
@@ -347,7 +360,13 @@ final class RecordingVideoRenderer: VideoRenderer {
   }
 
   func render(videoFrame: VideoFrame?) {
+    if case .native(_, let frame)? = videoFrame {
+      lock.lock()
+      recordedVideoFrames.append(frame)
+      lock.unlock()
+    }
     record(.render(frameWidth: videoFrame?.width))
+    onRender?(videoFrame)
   }
 
   func onDisconnect(from: MediaChannel?) {

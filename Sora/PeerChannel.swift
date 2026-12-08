@@ -1265,6 +1265,8 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
     let position = snapshot.cameraSettings.position
     let resolution = snapshot.cameraSettings.resolution
     let frameRateSetting = snapshot.cameraSettings.frameRate
+    // 出力サイズが無効な場合は nil になり、接続側の経路として直前の変換設定を解除する。
+    let videoFitSettings = snapshot.cameraSettings.videoFitSettings
 
     // deviceID が指定されている場合は position より優先し、外部カメラを uniqueID で選択する。
     // 解決とフォーマット決定は予約より先に行い、失敗時に既存の current と予約を変更しない。
@@ -1353,6 +1355,10 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
           return
         }
         if current.stream === senderStream.stream {
+          // 同じ送信ストリームで既に動作している場合も、接続設定の変換設定を適用する。
+          // 出力サイズ未指定の接続で直前の設定が残らないようにするため。
+          // この apply は cameraCaptureCoordinator.enqueue の直列化区間で行う。
+          current.applyVideoFitSettings(.set(videoFitSettings))
           if videoSourceCoordinator.completeCamera(reservation, active: true) {
             cameraCaptureOwnership.set(senderStream: senderStream.stream)
           }
@@ -1395,7 +1401,8 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
         format: formatBox.format,
         frameRate: frameRate,
         senderStream: senderStream,
-        targetResolution: resolution)
+        targetResolution: resolution,
+        videoFit: .set(videoFitSettings))
       {
         if capturer.isRunning {
           _ = videoSourceCoordinator.completeCamera(reservation, active: true)

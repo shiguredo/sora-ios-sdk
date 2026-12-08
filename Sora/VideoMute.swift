@@ -9,11 +9,18 @@ struct CameraSettingsSnapshot: Sendable {
   let positionRawValue: Int
   let deviceID: String?
 
+  /// 送信する映像の出力サイズとフィットモードです。出力サイズが無効な場合は `nil` です。
+  let videoFitSettings: CameraVideoFitSettings?
+
   init(_ cameraSettings: CameraSettings) {
     resolution = cameraSettings.resolution
     frameRate = cameraSettings.frameRate
     positionRawValue = cameraSettings.position.rawValue
     deviceID = cameraSettings.deviceID
+    videoFitSettings = CameraVideoFitSettings.resolve(
+      width: cameraSettings.width,
+      height: cameraSettings.height,
+      fitMode: cameraSettings.fitMode)
   }
 
   var position: AVCaptureDevice.Position {
@@ -318,6 +325,7 @@ actor VideoHardMuteActor {
       }
       try await restartCameraVideoCapture(
         capturer,
+        cameraSettings: cameraSettings,
         senderStream: senderStream,
         lease: lease,
         cameraStartAuthorization: cameraStartAuthorization)
@@ -500,8 +508,12 @@ actor VideoHardMuteActor {
   }
 
   // カメラキャプチャを再開します
+  //
+  // 再開時にも接続設定の出力サイズとフィットモードを設定し直します。直前の接続で使った
+  // capturer を再利用する場合に、設定が変わっていても前回の変換設定を残さないためです。
   private func restartCameraVideoCapture(
     _ capturer: CameraVideoCapturer,
+    cameraSettings: CameraSettingsSnapshot,
     senderStream: SenderStreamBox,
     lease: VideoHardMuteLease,
     cameraStartAuthorization: CameraStartAuthorization?
@@ -519,7 +531,10 @@ actor VideoHardMuteActor {
             reason: "camera is owned by another connection")
         }
       }
-      if let error = await capturer.restartForSDK(senderStream: senderStream) {
+      if let error = await capturer.restartForSDK(
+        senderStream: senderStream,
+        videoFit: .set(cameraSettings.videoFitSettings))
+      {
         if capturer.isRunning {
           cameraCaptureCoordinator.quarantine(capturerID: capturer.id)
         }
@@ -578,7 +593,8 @@ actor VideoHardMuteActor {
         format: format,
         frameRate: frameRate,
         senderStream: senderStream,
-        targetResolution: cameraSettings.resolution)
+        targetResolution: cameraSettings.resolution,
+        videoFit: .set(cameraSettings.videoFitSettings))
       {
         throw error
       }
