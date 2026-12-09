@@ -5,7 +5,7 @@
 - Completed:
 - Model: Opus 4.8
 - Branch: feature/add-mediastream-connection-id
-- Polished: 2026-09-02
+- Polished: 2026-12-09
 
 ## 目的
 
@@ -25,7 +25,7 @@ Low とする。具体的な不具合報告ではなく、API のわかりやす
 
 `BasicMediaStream` は `peerChannel: PeerChannel` への強参照を保持しており（`Sora/MediaStream.swift` の `BasicMediaStream.peerChannel` プロパティ）、`PeerChannel` は offer 受信時に `connectionId`（型 `String?`）を保持している（`Sora/PeerChannel.swift` の `PeerChannel.connectionId` プロパティ、設定箇所は `PeerChannel.handleSignalingOverWebSocket`）。`peerChannel` は強参照のため、`mediaChannel` が解放された後も `peerChannel.connectionId` は参照可能である。
 
-送信側 `BasicMediaStream` の `streamId` は `configuration.publisherStreamId`（デフォルト `"mainStream"`）が設定されており（`Sora/PeerChannel.swift` の `PeerChannel.initializeSenderStream` 内の `createNativeSenderStream(streamId: configuration.publisherStreamId)`）、`connectionId` とは異なる値である。受信側 `BasicMediaStream` の `streamId` は Sora サーバーから送られてきた `RTCMediaStream.streamId` がそのまま設定される（`Sora/MediaStream.swift` の `BasicMediaStream.init(peerChannel:nativeStream:)`）。Sora サーバーが受信側ストリームの msid として `connectionId` を設定するかどうかはサーバー実装に依存するため、`streamId` を `connectionId` のエイリアスとして扱うことはできない。
+送信側 `BasicMediaStream` の `streamId` は、接続開始時に `Configuration` から写し取られた `ConnectionConfigurationSnapshot.publisherStreamId`（`Configuration.publisherStreamId` の既定値は `"mainStream"`）が設定されており（`Sora/PeerChannel.swift` の `PeerChannel.initializeSenderStream` 内の `createNativeSenderStream(streamId: snapshot.publisherStreamId)`、`Sora/ConnectionConfigurationSnapshot.swift` の `ConnectionConfigurationSnapshot.init(configuration:)` で `publisherStreamId = configuration.publisherStreamId`）、`connectionId` とは異なる値である。受信側 `BasicMediaStream` の `streamId` は Sora サーバーから送られてきた `RTCMediaStream.streamId` がそのまま設定される（`Sora/MediaStream.swift` の `BasicMediaStream.init(peerChannel:nativeStream:)`）。Sora サーバーが受信側ストリームの msid として `connectionId` を設定するかどうかはサーバー実装に依存するため、`streamId` を `connectionId` のエイリアスとして扱うことはできない。
 
 ## 設計方針
 
@@ -43,4 +43,6 @@ Low とする。具体的な不具合報告ではなく、API のわかりやす
 - `BasicMediaStream` が `connectionId` を `peerChannel.connectionId` として実装すること。
 - `connectionId` のプロパティ委譲を検証する単体テストが追加されること（`MediaChannel.peerChannel.connectionId` に値を設定して `BasicMediaStream` を構築し、`connectionId` が同値を返すことを確認する）。
 - 既存の `streamId` の挙動が変更されていないこと（後方互換）。
+- `skills/sora-ios-sdk/SKILL.md` の `MediaStream` のプロパティ表に `connectionId` を追加し、接続 ID を参照できることを記載すること。
 - `CHANGES.md` の `develop` セクションに `[CHANGE]` エントリと担当者行を追記すること（`public protocol` への property 追加は外部実装者にコンパイルエラーを引き起こす後方互換のない変更）。
+- `MediaStream` は公開プロトコルのため、同じ変更で `make api-baseline` を実行して `TestConsumers/Swift6Consumer/ApiBaseline/` を再生成し、`make api-check-fresh` が成功すること（公開 API の追加は `make api-check` では検出できず、`api-check-fresh` が検出する。`CODEBASE.md` の規約）。
