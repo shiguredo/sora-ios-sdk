@@ -6,6 +6,7 @@
 - Model: Opus 4.8
 - Branch: feature/refactor-deprecated-on-add-stream
 - Polished: 2026-12-09
+- Deps-Open: 0045
 
 ## 目的
 
