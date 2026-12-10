@@ -28,6 +28,7 @@
   - `CameraSettings.fitMode` を追加する
     - `CameraSettings.FitMode` の `.contain` / `.cover` を指定できる
     - `.contain` は映像全体を収めて余白を黒で埋め、`.cover` は出力サイズいっぱいに拡大してはみ出した部分を切り取る
+  - 変換の計算と画素処理の実装は `CameraVideoFit.swift` と `CameraVideoPixelBuffer.swift` に分ける
   - @t-miya
 - [ADD] 切断クリーンアップのタイムアウト (`Configuration.disconnectCleanupTimeout`) と `SoraError.disconnectCleanupTimeout` を追加する
   - 切断要求が SDK 内部の切断処理に引き渡されないまま既定 30 秒を超えた場合に強制切断し、`onDisconnect` に `.error(SoraError.disconnectCleanupTimeout(original:))` を通知する
