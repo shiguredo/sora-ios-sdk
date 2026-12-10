@@ -3,7 +3,7 @@
 - Created: 2026-12-04
 - Completed: {YYYY-MM-DD}
 - Branch: feature/refactor-split-camera-video-fit
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-10
 
 ## 目的
 
@@ -12,18 +12,20 @@
 ## 現状
 
 - `Sora/CameraVideoCapturer.swift` に `CameraVideoFitSettings`、`CameraVideoFitSettingsUpdate`、`CameraVideoFit`、`CameraVideoPixelBuffer`、`CameraPixelBufferPoolTable` が定義されている。
-- `CameraVideoFit` は設定の解決、cover / contain の plan、フレーム変換を担当する。
-- `CameraVideoPixelBuffer` と `CameraPixelBufferPoolTable` は CVPixelBuffer の生成・コピー・プール管理を担当する。
+- `CameraVideoFitSettings` は出力サイズとフィットモードの解決 (`resolve`) を、`CameraVideoFit` は cover / contain の plan とフレーム変換を担当する。
+- `CameraVideoPixelBuffer` と `CameraPixelBufferPoolTable` は CVPixelBuffer の生成・コピー・プール管理を担当する。どちらも `private` で定義されており、`CameraVideoPixelBuffer` は `CameraVideoFit` の変換処理から参照されている。
 - `CameraVideoCapturer` 本体はカメラの開始・停止・再起動・切り替え、状態管理、delegate を担当しており、変換サブシステムとは独立して読める。
 - `SoraTests/CameraVideoFitTests.swift` は internal な `CameraVideoFit` の型を直接参照している。
 
 ## 設計方針
 
-- `Sora/CameraVideoFit.swift` を追加し、`CameraVideoFitSettings`、`CameraVideoFitSettingsUpdate`、`CameraVideoFit` の型と実装を移す。
+- `Sora/CameraVideoFit.swift` を追加し、`CameraVideoFitSettings`、`CameraVideoFitSettingsUpdate`、`CameraVideoFit` の型と実装を移す。`CameraVideoFit` の `extension` (`convert` / `coverFrame` / `containFrame` / `releasePixelBufferPools`) も同じファイルへ移す。
 - `Sora/CameraVideoPixelBuffer.swift` を追加し、`CameraVideoPixelBuffer` と `CameraPixelBufferPoolTable` を移す。
+- `CameraVideoPixelBuffer` は別ファイルへ移すと `CameraVideoFit.swift` から参照できなくなるため、`private` から `internal` へ広げる。モジュール外には公開しないため、公開 API と API baseline には影響しない。
+- `CameraPixelBufferPoolTable` は `CameraVideoPixelBuffer.swift` の中だけで参照するため `private` のままにする。
 - `CameraSettings` と `CameraVideoCapturer` は現在のファイルに残す。
-- internal な可視性、型名、関数名、挙動は変更しない。公開 API と API baseline への影響はない。
-- 移動後に `CameraVideoCapturer.swift` の変換サブシステムへの参照が新ファイルを指すことを確認する。
+- 型名、関数名、挙動、公開 API は変更しない。可視性の変更は `CameraVideoPixelBuffer` の `internal` 化だけとする。
+- Swift の同一モジュール内の参照はファイルに依存しないため、移動に伴う参照側の import やパスの書き換えは不要である。
 
 ## テスト方針
 
@@ -36,7 +38,8 @@
 - `CameraVideoFit` の計算・変換と、`CameraVideoPixelBuffer` の画素処理・プールが別ファイルへ移動していること。
 - `CameraVideoCapturer.swift` から変換サブシステムの実装が分離され、カメラの状態機械が読みやすくなっていること。
 - `make fmt-lint` / `make lint` / device build / 全 `SoraTests` / consumer build が成功すること。
-- 公開 API と API baseline に変更がないこと。
+- `make api-check-fresh` が成功し、公開 API と API baseline に変更がないこと。
+- 内部型の可視性の変更が `CameraVideoPixelBuffer` の `internal` 化だけであること。
 
 ## 変更対象ファイル
 
