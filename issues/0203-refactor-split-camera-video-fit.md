@@ -1,7 +1,7 @@
 # カメラ映像変換の実装を別ファイルへ分割する
 
 - Created: 2026-12-04
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-10
 - Branch: feature/refactor-split-camera-video-fit
 - Polished: 2026-12-10
 
@@ -47,3 +47,13 @@
 - `Sora/CameraVideoFit.swift` (新規)
 - `Sora/CameraVideoPixelBuffer.swift` (新規)
 - `SoraTests/CameraVideoFitTests.swift` (参照の確認。原則変更なし)
+
+## 解決方法
+
+- `Sora/CameraVideoFit.swift` を追加し、`CameraVideoFitSettings`、`CameraVideoFitSettingsUpdate`、`CameraVideoFit` と変換処理の extension (`convert` / `coverFrame` / `containFrame` / `releasePixelBufferPools`) を `Sora/CameraVideoCapturer.swift` から移した。
+- `Sora/CameraVideoPixelBuffer.swift` を追加し、`CameraVideoPixelBuffer` と `CameraPixelBufferPoolTable` を移した。`CameraVideoPixelBuffer` は別ファイルの `CameraVideoFit` から参照するため `private` から `internal` へ広げ、理由を型 doc に記載した。`CameraPixelBufferPoolTable` は同じファイル内からのみ参照するため `private` のままとした。
+- 移動したコードは import、`CameraVideoPixelBuffer` の可視性と doc の追加を除いて移動前と同一とし、型名・関数名・挙動・公開 API は変更していない。`SoraTests` の変更と API baseline の再生成も不要である。
+- この変更は未リリースの `[ADD]` に含まれるため、`CHANGES.md` に独立したエントリは追加せず、`[ADD] 送信するカメラ映像の出力サイズと contain / cover の指定に対応する` に実装ファイルの分割を追記した。
+- `make fmt-lint` / `make lint` / device build (`-warnings-as-errors`、Xcode 27.0 / iphoneos27.0) / Simulator (iPhone 17 Pro, iOS 26.5) での全 `SoraTests` (706 tests, 43 skipped, 0 failures) / Swift6 consumer package の build が成功した。
+- `make api-check-fresh` は、実行環境が Xcode 27.0 / iphoneos27.0 で baseline の生成環境 (Xcode 26.6 / iphoneos26.5) と一致しないため未実行である。移動対象の型は internal で baseline に含まれないため、公開 API の差分はない。
+- レビューで見つかった cover の奇数 offset が WebRTC 側で偶数へ丸められることによる 1 画素のずれと、contain の奇数 fit 次元の色差コピーのテスト不足は、移動前から存在するため本 issue では変更していない。
