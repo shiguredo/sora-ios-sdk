@@ -34,7 +34,7 @@
 - `Configuration.disconnectCleanupTimeout` と競合した場合は 0126 の契約に従い、強制切断のエラーに初期化失敗を `original` として保持する。
 - 共有 AudioSession の通知から、失敗と対応付かない MediaChannel を一律に切断しない。`initializeInput` の重複要求を失敗として扱わない。
 - 一般的な AudioSession イベントの公開を扱う既存 issue 0035 とは目的を分ける。0130 は 0035 が公開するハンドラを接続の失敗判定に使わず、`SoraRTCAudioSessionDelegateAdapter` の変更は 0035 側の実装に合わせる。
-- 音声接続の競合判定を扱う open の issue 0132 とは独立に実装する。現行の `AudioSessionCoordinator` の排他 (stereo は排他、voiceProcessing は複数可) を前提とし、0132 で許可範囲が変わった場合は失敗の対応付けを見直す。
+- 音声接続の競合判定を扱う issue 0132 とは独立に実装する。現行の `AudioSessionCoordinator` の排他 (stereo は排他、voiceProcessing は複数可) を前提とし、0132 で許可範囲が変わった場合は失敗の対応付けを見直す。
 
 ### 失敗経路と通知の対応
 
