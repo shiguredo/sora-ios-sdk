@@ -3,8 +3,9 @@
 - Created: 2026-10-20
 - Completed: {YYYY-MM-DD}
 - Branch: feature/add-screen-capture-kit
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-17
 - Priority: Medium
+- Deps-Open: 0208
 
 ## 目的
 
@@ -34,12 +35,12 @@ iOS 27 で ReplayKit の画面キャプチャ API が非推奨になり、Screen
 ### スコープ
 
 - 映像のみを対象とする。SCK の音声出力を SDK の音声パイプライン (ADM / AVAudioSession) に注入する公開経路がないため、`capturesAudio = false` とし、システム音声の送出は別 issue とする。
-- iOS 27.0 以降でのみ利用できる新しい公開 API を追加する。既存の `startScreenCapture(settings:)` は iOS 14-26 の ReplayKit 経路として維持し、iOS 27 以降でも明示的に選べるようにする。
-- Xcode 27 / iphoneos27.1 への更新を前提とする。SCK のシンボルは Xcode 27 SDK にしかないため、CI の toolchain 更新なしにはビルドもテストもできない。Xcode 27 への更新は別 issue で扱う。
+- iOS 27.0 以降でのみ利用できる新しい公開 API を追加する。既存の `startScreenCapture(settings:)` は ReplayKit 経路として維持し、iOS 27 以降でも明示的に選べるようにする。
+- Xcode 27 以降の Xcode と iOS 27 SDK が必要である。SCK のシンボルは Xcode 27 SDK にしかないため、CI の toolchain 更新なしにはビルドもテストもできない。toolchain の更新は `0208` で扱う。
 
 ### 公開 API
 
-`ScreenCaptureTarget` (仮称) を追加し、既存 API のオーバーロードとして提供する。
+`ScreenCaptureTarget` を追加し、既存 API のオーバーロードとして提供する。
 
 ```swift
 @available(iOS 27.0, *)
@@ -59,46 +60,48 @@ extension MediaChannel {
 }
 ```
 
-- 既存の `startScreenCapture(settings:)` は変更しない。iOS 27 で既定の経路を切り替えると、ピッカー UI の有無という利用者に見える挙動が変わるため、明示的な API にする。
+- 既存の `startScreenCapture(settings:)` の公開シグネチャと既存の ReplayKit 挙動は変更しない。iOS 27 で既定の経路を切り替えると、ピッカー UI の有無という利用者に見える挙動が変わるため、明示的な API にする。
 - ピッカーの表示、`SCContentFilter` の取得、`SCStream` の生成と開始は SDK が行い、SCK の型を公開 API に露出しない。
 - `ScreenCaptureSettings` に target を追加する案、`SCContentFilter` を受け取る低レベル API 案も検討したが、前者は設定型に UI の概念が混ざり、後者は SDK の導入コスト削減という目的に反するため採用しない。
 
 ### 内部構造
 
 - `ScreenCaptureController` のフレーム送出部分 (capture ID の世代照合、`targetFPS` の間引き、`videoSampleBufferTransformer`、`MediaStream.send(videoFrame:)`) をバックエンド非依存のコアとして切り出し、ReplayKit と SCK のバックエンドを差し込む。
-- SCK バックエンドは `SCContentSharingPickerObserver`、`SCStreamOutput`、`SCStreamDelegate` を実装する。ピッカーの observer は選択が返るまで保持し、最初の選択を受けたらピッカーから remove する。ストリーム開始後の選択変更は初版では扱わない。
-- ピッカーの表示は MainActor で行い、observer と `SCStreamOutput` の callback は SDK の直列キューへ渡す。capture 状態の読み書きは lock 区間内に閉じ、ReplayKit callback と同じ隔離方針にする。
+- SCK バックエンドも OS が渡す `CMSampleBuffer` を `ScreenCaptureOwnedSampleBuffer` で複製し、`ScreenCaptureOwnedFrame` として所有権ごと SDK の直列キューへ渡す。`CMSampleBuffer` や pixel buffer を escaping closure へ直接持ち込まない。
+- SCK バックエンドは `SCContentSharingPickerObserver`、`SCStreamOutput`、`SCStreamDelegate` を実装する。ピッカーの observer は選択が返るまで保持し、選択・キャンセル・失敗のいずれの場合もピッカーから remove する。あわせて coordinator が保持するピッカーの利用権と `SCContentSharingPicker.shared.defaultConfiguration` を復元する。ストリーム開始後の選択変更は初版では扱わない。
+- ピッカーの表示は MainActor で行う。コールバックの実行隔離は API の契約に合わせ、MainActor から呼ばれるものは MainActor 上で受けてから SDK の直列キューへ渡し、非隔離のものは直列キューへ直接渡す。`@Sendable` を付けた非隔離クロージャで受け、MainActor 隔離を継承させない。capture 状態の読み書きは lock 区間内に閉じ、ReplayKit callback と同じ隔離方針にする。
+- `startScreenCapture(target:settings:)` も既存の `startScreenCapture(settings:)` と同じ `videoSourceCoordinator` の排他を通し、カメラ競合・開始中・停止中のエラーと状態遷移を既存 API と揃える。
 - `SCStreamOutput` の sample buffer は `SCFrameStatus` を見て `.complete` と `.started` のみを送出する。`.idle` / `.blank` / `.suspended` / `.stopped` は送出しない。
-- `SCStreamFrameInfo.videoOrientation` を `RTCVideoRotation` に変換する。現行の `VideoFrame(from:)` は rotation 0 固定なので、向きを指定できる initializer を追加するか、SCK 側で `RTCVideoFrame` を組み立てる。
+- `SCStreamFrameInfo.videoOrientation` を `RTCVideoRotation` に変換する。`VideoFrame` に internal な `init?(from:rotation:)` を追加し、既存の `VideoFrame(from:)` は rotation 0 で委譲する。公開 initializer は追加せず、SCK バックエンドは internal initializer で向きを指定する。
 - `SCStreamConfiguration.width` / `height` は既定 (ネイティブ解像度) のままとする。解像度の上限が必要になった場合は `ScreenCaptureSettings` に追加する別 issue とする。
 - `SCStreamConfiguration.capturesAudio = false`、`SCContentSharingPickerConfiguration.showsMicrophoneControl = false`、`showsCameraControl = false` を設定する。SDK のマイク・カメラ経路と二重にならないようにする。
 - `SCContentSharingPicker.shared` はアプリ全体で共有される singleton であり、`defaultConfiguration` と `isActive` も共有される。SDK がこれらを変更するとホストアプリのピッカー利用と干渉するため、既存の `ScreenCaptureRecorderCoordinator` と同様の process-wide な coordinator で、ピッカーの利用権と設定の復元を管理する。最初は 1 プロセス 1 ストリームに制限する。
-- ピッカーのキャンセル (`contentSharingPicker(_:didCancelFor:)`) は開始失敗として扱い、`SoraError.mediaChannelError` を throw する。ストリームの実行時停止 (`stream(_:didStopWithError:)`) は `ScreenCaptureSettings.onRuntimeError` に通知し、`isScreenCaptureActive()` が false になるよう状態を更新する。自動停止は行わない (既存の `onRuntimeError` の契約に合わせる)。
+- ピッカーのキャンセル (`contentSharingPicker(_:didCancelFor:)`) は開始失敗として扱い、observer の remove と coordinator の利用権・設定の復元を完了してから `SoraError.mediaChannelError` を throw する。ストリームの実行時停止 (`stream(_:didStopWithError:)`) は `ScreenCaptureSettings.onRuntimeError` に通知し、`isScreenCaptureActive()` が false になるよう状態を更新する。自動停止は行わない (既存の `onRuntimeError` の契約に合わせる)。
 - `MediaChannel` の切断時は既存の `stopCaptureForDisconnect` 経路で SCK ストリームも停止する。
-- 開始の各段階 (ピッカー表示、選択、ストリーム生成、出力追加、開始) で失敗した場合は、作成済みの `SCStream` を確実に停止してから throw する。既存の ReplayKit 経路の「start 失敗時に recorder を残さない」不変条件と同じ扱いにする。
+- 開始の各段階 (ピッカー表示、選択、ストリーム生成、出力追加、開始) で失敗した場合は、作成済みの `SCStream` を確実に停止し、observer の remove と coordinator の利用権・設定の復元を完了してから throw する。既存の ReplayKit 経路の「start 失敗時に recorder を残さない」不変条件と同じ扱いにする。
 - `SCStreamError.missingBackgroundMode` はアプリの `Info.plist` 設定不足として、原因と `UIBackgroundModes` の設定方法をエラーメッセージに含める。
 
 ## 変更対象
 
-- `Sora/ScreenCapture.swift`: SCK バックエンド、ピッカー observer、ストリーム出力、状態管理
-- `Sora/MediaChannel.swift`: `startScreenCapture(target:settings:)` と停止経路
-- `Sora/VideoFrame.swift`: 向きを指定できる initializer (必要な場合)
-- `SoraTests/`: フレーム状態のフィルタリング、向き変換、停止・再開始の世代管理のテスト
+- `Sora/ScreenCapture.swift`: SCK バックエンド、ピッカー observer、ストリーム出力、状態管理、共通コアの切り出し
+- `Sora/MediaChannel.swift`: `startScreenCapture(target:settings:)`、既存 API との排他共用、停止経路
+- `Sora/VideoFrame.swift`: 向きを指定できる internal initializer
+- `SoraTests/`: フレーム状態のフィルタリング、向き変換、sample buffer の所有境界、停止・再開始の世代管理のテスト
 - `README.md`、`skills/sora-ios-sdk/SKILL.md`: iOS 27 以降の要件、`UIBackgroundModes`、システム音声非対応、既存 API との使い分け
 - `CHANGES.md`: 変更履歴
 - `TestConsumers/Swift6Consumer/ApiBaseline/`: 公開 API 追加に伴う baseline の再生成
 
 ## 完了条件
 
-- iOS 27 実機で、`target: .systemPicker` により全画面または他アプリのウィンドウを選び、その映像が Sora へ送信できる。
+- iOS 27 実機で、`target: .systemPicker` により全画面と他アプリのウィンドウをそれぞれ選び、その映像が Sora へ送信できる。
 - iOS 27 実機で、`target: .currentApplication` により自アプリの画面を送信できる。
 - iOS 14-26 では既存の `startScreenCapture(settings:)` が従来どおり ReplayKit で動作する。
-- SCK 経路でも `targetFPS` の間引き、`videoSampleBufferTransformer`、`captureID` の世代照合、カメラとの排他、切断時の停止が既存と同じ不変条件で動作する。
-- ピッカーのキャンセル、ユーザーによるシステム UI からの停止、`missingBackgroundMode` が呼び出し元へエラーとして通知される。
-- 実機で、アプリをバックグラウンドにしても全画面共有が継続する (`UIBackgroundModes` の `screen-capture` を設定した場合)。
-- モックやスタブを使わず、フレーム状態のフィルタリング、向き変換、停止・再開始の世代管理をイベント列で検証する単体テストが追加されている。
-- `make build` と既存テストが Xcode 27 環境で成功する。
-- 公開 API の追加に合わせて API baseline を再生成し、`make api-check-fresh` が成功する。
+- SCK 経路でも `targetFPS` の間引き、`videoSampleBufferTransformer`、`captureID` の世代照合、sample buffer の所有境界、カメラとの排他、切断時の停止が既存と同じ不変条件で動作する。
+- ピッカーのキャンセルは `startScreenCapture(target:settings:)` が `SoraError.mediaChannelError` を throw し、ユーザーによるシステム UI からの停止と `missingBackgroundMode` は `ScreenCaptureSettings.onRuntimeError` に通知される。
+- 実機で、アプリの `Info.plist` に `UIBackgroundModes` の `screen-capture` を設定した場合に、アプリをバックグラウンドにしても全画面共有が継続する。
+- モックやスタブを使わず、フレーム状態のフィルタリング、向き変換、sample buffer の所有境界、停止・再開始の世代管理をイベント列で検証する単体テストが追加されている。
+- `0208` の完了後、Xcode 27 環境で `make build` と既存テストが成功する。
+- `0208` で更新された Xcode 27 SDK の API baseline を再生成し、`make api-check-fresh` が成功する。
 - `CHANGES.md` に iOS 27 以降の SCK 対応を追記する。
 - ドキュメントに iOS 27 以降の要件、`UIBackgroundModes`、システム音声非対応、既存 API との使い分けが書かれている。
 
@@ -107,5 +110,7 @@ extension MediaChannel {
 - `0061`: App Extension 対応。SCK は Broadcast Upload Extension を不要にするが、Extension 対応そのものは別スコープ。
 - `0137`: ReplayKit の start 失敗時に録画が残る問題。SCK 経路は同じ失敗を残さないよう、開始失敗時の停止を完了条件に含める。
 - `0097` / `0104` / `0186`: フレームの世代管理、所有境界、ReplayKit callback の隔離。SCK バックエンドはこれらの不変条件を引き継ぐ。
+- `0193`: 画面キャプチャのドキュメントにアプリ内画面のみを対象とすることを明記した。SCK 経路では `ScreenCaptureSettings` など共用する型の doc の扱いを合わせる。
+- `0208`: Xcode 27 以降の toolchain への更新。本 issue の着手前に完了する。
 
 ## 解決方法
