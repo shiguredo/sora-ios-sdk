@@ -5,8 +5,9 @@
 - Completed:
 - Model: Opus 4.8
 - Branch: feature/refactor-videorenderer-mainactor-migration
-- Polished: 2026-11-13
+- Polished: 2026-12-17
 - Refreshed: 2026-11-13
+- Deps-Closed: 0105, 0107
 
 ## 目的
 
