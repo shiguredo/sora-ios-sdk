@@ -3,7 +3,7 @@
 - Created: 2026-12-04
 - Completed: {YYYY-MM-DD}
 - Branch: feature/refactor-camera-video-fit-internal-types
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-17
 
 ## 目的
 
@@ -15,11 +15,12 @@
 - `CameraVideoFit.plan` の `inputAspect` / `outputAspect` は縦横比ではなく、入力サイズと出力サイズのクロス積で比較している。
 - `CameraVideoFit.Cover` / `Contain` / `Plan` / `Size` は `Equatable, Sendable` に準拠しているが、production とテストのどちらでも型全体の比較や隔離境界での受け渡しをしておらず、現時点では使われていない。
 - `CameraSettings.FitMode` は公開 API の `Sendable, Equatable` であり、API baseline に関わるため本 issue の対象外とする。
+- `CameraVideoFit` の内部型は `Sora/CameraVideoFit.swift` にあり、`Contain` は `Sora/CameraVideoPixelBuffer.swift` の `makeContainBuffer` / `copy` から参照されている。0203 でファイル分割済みである。
 
 ## 設計方針
 
-- `Cover.scaleWidth` / `scaleHeight` と `Contain.bufferWidth` / `bufferHeight` を、共通の `outputWidth` / `outputHeight` に統一する。必要なら `Plan` に共通の出力サイズを持たせる。
-- `plan` の `inputAspect` / `outputAspect` を、クロス積であることが分かる `inputAspectCross` / `outputAspectCross` などへ改名する。またはクロス積を返す小さなヘルパーに切り出す。
+- `Cover.scaleWidth` / `scaleHeight` と `Contain.bufferWidth` / `bufferHeight` を、共通の `outputWidth` / `outputHeight` に統一する。`Plan` / `Cover` / `Contain` の構造は変更せず、各型のフィールド名の統一だけを行う。
+- `plan` の `inputAspect` / `outputAspect` を、クロス積であることが分かる `inputAspectCross` / `outputAspectCross` へ改名する。
 - `Cover` / `Contain` / `Plan` / `Size` の未使用の `Equatable` / `Sendable` を削除する。削除前に production / テストで型全体の比較・actor 境界での利用がないことを grep で確認する。
 - `CameraVideoFitSettings` / `CameraVideoFitSettingsUpdate` の `Equatable` / `Sendable` は、owner テストの比較と非同期 API の受け渡しで使うため残す。
 - `CameraSettings.FitMode` の公開準拠は変更しない。API baseline に差分を出さない。
@@ -33,14 +34,15 @@
 
 ## 完了条件
 
-- cover / contain の出力サイズのフィールド名が統一されていること。
-- クロス積の変数名またはヘルパーが実体を表していること。
-- 未使用の `Equatable` / `Sendable` が内部型から削除されていること。
-- `CameraSettings.FitMode` の公開準拠と API baseline に変更がないこと。
+- `CameraVideoFit.Cover` と `CameraVideoFit.Contain` の出力サイズのフィールド名が `outputWidth` / `outputHeight` に統一されていること。
+- `CameraVideoFit.plan` のクロス積の変数名が `inputAspectCross` / `outputAspectCross` になっていること。
+- `CameraVideoFit.Cover` / `Contain` / `Plan` / `Size` から未使用の `Equatable` / `Sendable` が削除されていること。
+- `CameraVideoFitSettings` / `CameraVideoFitSettingsUpdate` の `Equatable` / `Sendable` が維持されていること。
+- `CameraSettings.FitMode` の公開準拠と API baseline に変更がなく、`make api-check-fresh` または CI で確認できていること。
 - `make fmt-lint` / `make lint` / device build / 全 `SoraTests` / consumer build が成功すること。
 
 ## 変更対象ファイル
 
-- `Sora/CameraVideoCapturer.swift` (`CameraVideoFit` の内部型)
+- `Sora/CameraVideoFit.swift` (`CameraVideoFit.Cover` / `Contain` / `Plan` / `Size` の定義と `CameraVideoFit.plan` / `coverFrame` の参照)
+- `Sora/CameraVideoPixelBuffer.swift` (`Contain` の出力サイズのフィールド参照の追従)
 - `SoraTests/CameraVideoFitTests.swift` (フィールド名の追従)
-- 分割後のファイル構成になっている場合は、`CameraVideoFit` を定義するファイル
