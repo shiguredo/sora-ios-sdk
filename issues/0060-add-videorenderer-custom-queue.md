@@ -5,7 +5,7 @@
 - Completed:
 - Model: Sonnet 4.6
 - Branch: feature/add-videorenderer-custom-queue
-- Polished: 2026-11-13
+- Polished: 2026-12-17
 
 ## 概要
 
@@ -73,8 +73,8 @@ extension VideoRenderer {
   - `Sora/PeerChannel.swift` の切断経路の `onDisconnect` に関するコメント
   - `skills/sora-ios-sdk/SKILL.md` の「コールバックのスレッド」節、「描画」節、「イベントの購読」の表 (`VideoRenderer` の callback の行)
   - `Sora/StreamFrameOwner.swift` の `maxPendingRendererFrameCount` など内部 doc
-- `issues/0072-add-sample-buffer-video-renderer.md` の `0060` に関する記述 (`queue` プロパティへの言及 3 箇所) を `callbackQueue` に更新していること。
-- `CHANGES.md` の `## develop` の種別順 (`[ADD]` は `[FIX]` より前) に、`callbackQueue` の追加を表す `[ADD]` エントリを担当者行付きで追加していること。
+- `issues/0072-add-sample-buffer-video-renderer.md` の `0060` に関する記述 3 箇所が `callbackQueue` を指していること (`queue` プロパティへの言及は 2026-12-12 の磨き上げで `callbackQueue` に更新済みであり、本 issue の実装での追加変更は不要)。
+- `CHANGES.md` の `## develop` の主リストに、種別順 (CHANGE → ADD → UPDATE → FIX) の `[ADD]` 群の末尾へ、`callbackQueue` の追加を表す `[ADD]` エントリを担当者行付きで追加していること。
 - strict concurrency と warnings-as-errors で SDK と consumer package を build し、既存テストと追加テストが成功すること。単一連鎖の完了を待てるよう、`StreamFrameOwner` に配送待ち件数 (配送中の 1 件を含む) を返すテスト用 accessor を追加し、`SoraTests/StreamFrameOwnerTestHelpers.swift` の `drainOwnerAndMainQueue` を「配送先 queue を 1 hop 待つ → owner queue を drain → 配送待ち件数が 0 になるまで繰り返す」形に更新すること。main queue 以外の配送先 queue を持つテスト用に、対象 queue を待つヘルパーも追加すること。
 - 同じ変更で `make api-baseline` を実行して `TestConsumers/Swift6Consumer/ApiBaseline/` を再生成し、`make api-check-fresh` が成功すること。
 
