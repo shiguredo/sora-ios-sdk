@@ -4,7 +4,7 @@
 - Created: 2026-12-12
 - Completed:
 - Branch: feature/investigate-objc-import-path
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-17
 
 ## 目的
 
