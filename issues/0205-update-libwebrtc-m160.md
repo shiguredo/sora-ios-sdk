@@ -1,7 +1,7 @@
 # libwebrtc を m160 に更新する
 
 - Created: 2026-12-08
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-17
 - Branch: feature/update-libwebrtc-m160
 - Polished: 2026-12-08
 
@@ -85,7 +85,35 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 
 ## 解決方法
 
-更新と検証の結果をここに記録する。
+libwebrtc を m156.8078.5.1 から m160.8195.0.1 に更新し、2026-12-17 に closed にした。更新と検証の結果は commit `2b71fec1` に記録した。
+
+- `Package.swift` の `libwebrtcVersion` を `m160.8195.0.1`、`WebRTC` の checksum を `00ac223ad879ab559e4a73918acac737ecf40a8225f255fefb5e20200b123c95` に更新し、`Sora/PackageInfo.swift` の `WebRTCInfo` を `M160` / `8195` / `0` / `1` / `af168e84bf68c2224eb4646cb142d0552276cf8e` に更新した。
+- `SoraLoggerOwner` を `RTCCallbackLogger` から `RTCLoggingConfig` と `RTCInitializeLogging(_:)` に移行した。ログ初期化の失敗時は SDK の `Logger` に警告を出力し、`Sora.setWebRTCLogLevel(_:)` の実行中 severity 変更と `Sora.finish()` 後の出力停止を維持した。
+- `Sora` の static 初期化中に `Logger` の出力 handler が再入して deadlock またはクラッシュする問題を修正し、初期化ログと失敗警告を安全なタイミングへ移した。
+- `SoraTests/SoraLoggerOwnerTests.swift` を severity と generation の契約に合わせて更新し、再入の回帰テストを実施した。
+- `README.md`、`skills/sora-ios-sdk/SKILL.md`、`CHANGES.md`、`THIRD_PARTY_LICENSES.md` を更新した。
+
+### 検証環境
+
+- 端末: iPhone 14 (iPhone14,7)、iPad Air (5th generation) (iPad13,16)
+- OS: iOS 27.2.1 (24B156)、iPadOS 27.2.1 (24B156)
+- Xcode: 27.0 (27A266a)、iPhoneOS 27.0 SDK
+- Sora iOS SDK: 2027.1.0-canary.0
+- libwebrtc: m160.8195.0.1 (`M160` / `8195` / `0` / `1` / `af168e84bf68c2224eb4646cb142d0552276cf8e`)
+- CI: Xcode 26.6 (17F113)、iphoneos26.5、iPhone 17 Pro Simulator OS 26.5
+
+### 実機で確認した結果
+
+iPhone 14 と iPad Air (5th generation) の両方で検証内容の実機確認項目を確認し、問題なかった。主な確認項目は WebRTC ログ、録音の pause / resume とハードミュート、ステレオ出力、スポットライト、コーデック (H.265 を含む)、TURN-TLS / プロキシ、接続と解放の繰り返し (dealloc)、音声、統計である。
+
+### 自動テスト (CI)
+
+- ユニットテスト: 708 件実行、43 件スキップ、0 件失敗 (Xcode 27.0 / iPhone 17 Pro Simulator OS 26.5)
+- Build: success (Xcode 26.6 / iphoneos26.5)
+- Consumer Test: success (`make consumer-build`、`api-check-fresh` を含む)
+- E2E Test: success (Xcode 26.6 / iPhone 17 Pro Simulator OS 26.5、e2e / tsan の両ジョブ)
+- `api-baseline` の再生成で差分なし、`make api-check` も成功
+- `swift package resolve` で取得した `WebRTC.xcframework` の checksum と `build_info.json` の値が一致
 
 ## 検証内容
 
