@@ -14,7 +14,7 @@
 - [CHANGE] `Sora.finish()` の呼び出し条件を明示し、条件を満たさない呼び出しを `preconditionFailure` にする
   - 接続中・接続試行中、`Sora` の生成中、`setWebRTCLogLevel(_:)` の実行中は cleanup を実行せずに停止する
   - `disconnect()` は非同期のため、すべての接続で切断処理が終わり接続の登録が解除されるまで待つ必要がある (各接続の `onDisconnect` を待つのが確実)
-  - `finish()` は WebRTC の callback logger も停止してから cleanup を実行する
+  - `finish()` は SDK の WebRTC ログ出力を停止してから cleanup を実行する (WebRTC 全体のログ設定は元に戻せない)
   - `finish()` の 2 回目以降の呼び出しは何もしない
   - `finish()` の後は `Sora` の生成 (`Sora.shared` の初回アクセスを含む)、`connect(configuration:webRTCConfiguration:handler:)`、`setWebRTCLogLevel(_:)` を呼ぶと停止する
   - `Sora.finish()` を明示的に呼んで SDK の終了処理を行っているアプリは、すべての接続の完了を待ち、`finish()` 後に `Sora` を再利用しないよう対応が必要
@@ -45,6 +45,13 @@
   - `deviceID` は `position` より優先し、接続時のカメラ起動と、保存済み capturer がない `setVideoHardMute(false)` の開始で使う
   - `deviceID` を指定しない場合の front / back の接続挙動は変えない
   - @t-miya
+- [UPDATE] libwebrtc を m160.8195.0.1 に更新する
+  - libwebrtc のログ出力 API の変更に伴い、ログ初期化は `RTCInitializeLogging(_:)` の初回呼び出しのみが有効になる
+    - 既存のアプリの `Sora.setWebRTCLogLevel(_:)` 呼び出しは変更不要。また、SDK が出力する libwebrtc ログの形式は変わらない
+    - libwebrtc 側で削除された `RTCCallbackLogger` や `RTCSetMinDebugLogLevel()` をアプリが直接利用している場合は、代替として `RTCLoggingConfig` と `RTCInitializeLogging(_:)` へ移行する必要がある
+  - 映像エンコード完了コールバックの返却後のパケット化処理が network thread 上で非同期に実行されるようになる
+    - H.265 の送信では、エンコード結果のバッファがパケット化の完了まで有効である必要があるため、 m160.8195.0.1 にはバッファの所有権の修正が含まれている
+  - @t-miya
 - [UPDATE] ステレオ設定の維持だけのために保持していた未接続の PeerConnection を削除する
   - m150.7871.3.3 より ADM が Init のたびにステレオ設定を適用するようになっている
   - @t-miya
@@ -54,7 +61,7 @@
 - [UPDATE] `Sora` と `SoraHandlers` を `Sendable` に対応させ、handler の読み書きを排他する
   - `Sora` の `@unchecked Sendable` を除去し、可変状態を SDK 内部の owner / storage に移す
   - `SoraHandlers` の 5 つの handler property の get / set を `NSLock` で排他し、callback は配送のたびに handler の snapshot を取得して 1 回だけ呼ぶ
-  - `webRTCCallbackLogger` の `nonisolated(unsafe)` を除去し、severity と generation を owner で管理して、停止後に届く古い callback を出力しない
+  - SDK の WebRTC ログ出力を lock で排他し、停止後に届く古いログを出力しない
   - `SoraHandlers` に `Sendable` 準拠を追加したため、利用側で独自に追加していた `Sendable` 準拠がある場合は削除が必要 (重複適合はコンパイルエラーになる)
   - @t-miya
 - [UPDATE] `DeviceInfo.current` の `nonisolated(unsafe)` を除去し、読み書きを `NSLock` で保護する
@@ -62,6 +69,9 @@
   - storage の lock を保持したまま main queue を待たないため、同時初回取得で storage lock に起因する deadlock は起きない
   - main thread を塞いだ状態から background thread が初回取得する呼び出し側の待ちは SDK では防げない
   - 公開 API のシグネチャと environment の文字列表現は変わらない
+  - @t-miya
+- [FIX] `Logger` の出力 handler が `Sora` を参照すると、`Sora` の初期化中に再入して deadlock またはクラッシュする問題を修正する
+  - `Sora` の生成経路では、初期化完了ログと WebRTC ログ初期化失敗の警告を非同期で出力するようになる
   - @t-miya
 - [FIX] `MediaChannel` の接続人数の読み書きを NSLock で保護する
   - `type: notify` の受信スレッド (WebSocket / DataChannel) と利用者の読み出しスレッドの間、および受信スレッド同士でデータ競合しないようにする

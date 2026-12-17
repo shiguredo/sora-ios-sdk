@@ -150,7 +150,15 @@ Sora.logLevel = .debug
 Sora.setWebRTCLogLevel(.info)
 ```
 
-`Sora.finish()` はアプリ終了時に呼ぶ必要はない。接続中・接続試行中、`Sora` の生成中、`setWebRTCLogLevel(_:)` の実行中は `preconditionFailure` になる。`disconnect()` は非同期のため、すべての接続で切断処理が終わり接続の登録が解除されるまで待つ (各接続の `onDisconnect` を待つのが確実)。2 回目以降の呼び出しは何もしない。`finish()` の後は `Sora` の生成 (`Sora.shared` の初回アクセスを含む)、`connect(configuration:webRTCConfiguration:handler:)`、`setWebRTCLogLevel(_:)` を呼ぶと `preconditionFailure` になる。`finish()` は WebRTC の callback logger も停止する。
+`Sora.finish()` はアプリ終了時に呼ぶ必要はない。接続中・接続試行中、`Sora` の生成中、`setWebRTCLogLevel(_:)` の実行中は `preconditionFailure` になる。`disconnect()` は非同期のため、すべての接続で切断処理が終わり接続の登録が解除されるまで待つ (各接続の `onDisconnect` を待つのが確実)。2 回目以降の呼び出しは何もしない。`finish()` の後は `Sora` の生成 (`Sora.shared` の初回アクセスを含む)、`connect(configuration:webRTCConfiguration:handler:)`、`setWebRTCLogLevel(_:)` を呼ぶと `preconditionFailure` になる。`finish()` は SDK の WebRTC ログ出力を停止する。WebRTC 全体のログ設定は元に戻せない。
+
+SDK の WebRTC ログ出力の既定レベルは `.none` で、`Sora.setWebRTCLogLevel(_:)` を呼ばない場合は libwebrtc のログを出力しない。呼び出し後もログレベルを変更できる。libwebrtc の標準エラー出力は `debugSeverity` の既定値に従う。
+
+libwebrtc のログは `RTCInitializeLogging(_:)` によってプロセスで 1 回だけ初期化され、SDK は `Sora.setWebRTCLogLevel(_:)` の呼び出しまたは `Sora` の生成のうち、先に行われた操作で初期化する。すでにログが初期化されている場合 (同じプロセス内で WebRTC を利用する他のコードが `RTCInitializeLogging(_:)` を呼んだ場合や、WebRTC が既にログを出力した場合) は、SDK は libwebrtc のログを出力できず、SDK の `Logger` に警告を出力する。`Sora` の生成経路ではこの警告を非同期で出力し、`Sora.setWebRTCLogLevel(_:)` の経路では同期で出力する。SDK が先に初期化した場合、同じプロセス内で WebRTC を利用する他のコードが後から `RTCInitializeLogging(_:)` を呼んでも、そのログ設定は反映されない。
+
+いずれの場合も `preconditionFailure` にはならない。
+
+libwebrtc 側で削除された `RTCCallbackLogger` や `RTCSetMinDebugLogLevel()` をアプリが直接利用している場合は、代替として `RTCLoggingConfig` と `RTCInitializeLogging(_:)` を使う。`RTCCallbackLogger` はログをコールバックで受け取る API で、`RTCLoggingConfig` のログ出力先に置き換わる。`RTCSetMinDebugLogLevel()` はデバッグ出力の最小 severity を設定する API で、`RTCLoggingConfig.debugSeverity` に置き換わる。
 
 インスタンス API:
 
@@ -381,7 +389,7 @@ configuration.audioStereoOutputEnabled = true
 - Bluetooth HFP はモノラル。A2DP はステレオ出力を利用できるが、SDK は route を自動で切り替えない
 - 接続後に `setAudioMode(.voiceChat(...))` を呼ぶとモノラルへ切り替わる場合がある
 
-`recvonly` のマイク権限不要化と、ステレオ送信側の入力制御には、RemoteIO の手動入力初期化とハードミュートに対応した WebRTC-Build が必要となる。`Package.swift` は m156.8078.5.1 を参照している。
+`recvonly` のマイク権限不要化と、ステレオ送信側の入力制御には、RemoteIO の手動入力初期化とハードミュートに対応した WebRTC-Build が必要となる。`Package.swift` は m160.8195.0.1 を参照している。
 
 ### ミュート
 

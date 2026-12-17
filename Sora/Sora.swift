@@ -104,8 +104,24 @@ public final class Sora: Sendable {
     return true
   }()
 
+  /// 初期化完了ログと、保留中の WebRTC ログ初期化失敗の警告を、`Sora` の static let 初期化の外で
+  /// 1 回だけ非同期に出力するための static let です。
+  ///
+  /// `Sora.isInitialized` の static let 初期化中に `Logger` の利用者 handler を同期実行すると、
+  /// handler が `Sora.shared` や `Sora()` を参照した場合に static 初期化へ再入して deadlock
+  /// します。`Sora.init` で lifecycle 登録を終えた後にこの static let を参照し、初回の生成処理の
+  /// 末尾で非同期出力をスケジュールします。
+  private static let initializationCompletionLogScheduled: Bool = {
+    DispatchQueue.global().async {
+      Logger.debug(type: .sora, message: "initialize SDK")
+      SoraLoggerOwner.shared.warnInitializationFailureIfNeeded()
+    }
+    return true
+  }()
+
   private static func initialize() {
-    Logger.debug(type: .sora, message: "initialize SDK")
+    // ログの初期化は WebRTC のその他の初期化より先に行う。
+    SoraLoggerOwner.shared.initializeLoggingIfNeeded()
     RTCInitializeSSL()
     RTCEnableMetrics()
   }
@@ -122,6 +138,7 @@ public final class Sora: Sendable {
   /// 2 回目以降の呼び出しは何もしません。終了後は `Sora` の生成 (`Sora.shared` の初回アクセスを
   /// 含む)、`connect(configuration:webRTCConfiguration:handler:)`、`setWebRTCLogLevel(_:)` を
   /// 呼べません (`preconditionFailure` になります)。
+  /// `finish()` は SDK の WebRTC ログ出力を停止しますが、WebRTC 全体のログ設定は元に戻せません。
   ///
   /// アプリケーションの終了と同時に SDK の使用を終了する場合、
   /// この関数を呼ぶ必要はありません。
@@ -138,7 +155,7 @@ public final class Sora: Sendable {
       // 排他区間の外で cleanup を実行する。終了状態は beginFinish() で確定済みのため、
       // 後続の生成と接続は preconditionFailure になる。
       Logger.debug(type: .sora, message: "finish SDK")
-      // cleanup 中に古い callback が動かないよう、先に callback logger を止める。
+      // cleanup 中に古いログが出力されないよう、先に SDK の WebRTC ログ出力を止める。
       SoraLoggerOwner.shared.stop()
       RTCShutdownInternalTracer()
       RTCCleanupSSL()
@@ -272,6 +289,9 @@ public final class Sora: Sendable {
     self.lifecycleOwner = lifecycleOwner
     self.stateOwner = SoraInstanceStateOwner(handlers: handlers, publisher: eventPublisher)
     registration.end()
+    // static let の参照が最適化で省略されないよう、戻り値を確認する。
+    let initializationLogScheduled = Sora.initializationCompletionLogScheduled
+    if !initializationLogScheduled { fatalError() }
   }
 
   deinit {
@@ -596,21 +616,39 @@ public final class Sora: Sendable {
   // MARK: - libwebrtc のログ出力
 
   /// libwebrtc のログレベルを指定します。
-  /// ログは `RTCSetMinDebugLogLevel()` でも指定可能ですが、 `RTCSetMinDebugLogLevel()` ではログの時刻が表示されません。
-  /// 本メソッドでログレベルを指定すると、時刻を含むログを出力します。
+  ///
+  /// 指定したレベル以上のログを、時刻とレベルを付けた形式で標準出力へ出力します。
+  /// SDK の WebRTC ログ出力の既定レベルは `.none` で、libwebrtc のログを出力しません。
+  /// 呼び出し後もログレベルを変更できます。libwebrtc の標準エラー出力は `debugSeverity` の
+  /// 既定値に従います。
+  ///
+  /// libwebrtc のログ出力は `RTCInitializeLogging(_:)` でプロセスで 1 回だけ初期化されます。
+  /// SDK は、このメソッドの呼び出しまたは `Sora` の生成のうち、先に行われた操作で初期化します。
+  /// すでにログが初期化されている場合 (同じプロセス内で WebRTC を利用する他のコードが
+  /// `RTCInitializeLogging(_:)` を呼んだ場合や、WebRTC が既にログを出力した場合) は、SDK からは
+  /// libwebrtc のログを出力できません。
+  /// この場合は SDK の `Logger` に警告を出力します。`Sora` の生成経路では、この警告は初期化完了後に
+  /// 非同期で出力します。`Sora.setWebRTCLogLevel(_:)` の経路では同期で出力します。SDK が先に
+  /// 初期化した場合は、同じプロセス内で WebRTC を利用する他のコードが後から
+  /// `RTCInitializeLogging(_:)` を呼んでも、そのログ設定は反映されません。
+  ///
+  /// `Sora.finish()` は SDK の WebRTC ログ出力を停止しますが、WebRTC 全体のログ設定は元に戻せません。
   ///
   /// `finish()` の後は `preconditionFailure` になります。
   public static func setWebRTCLogLevel(_ severity: RTCLoggingSeverity) {
-    // finish() とログ設定を同じ排他区間で判定するため、登録を保持してから設定する。
+    // finish() とログの初期化・severity 設定を同じ排他区間で判定するため、登録を保持してから設定する。
     switch SoraLifecycleOwner.shared.beginRegistration() {
     case .finished:
       preconditionFailure("Sora.setWebRTCLogLevel(_:) must not be called after Sora.finish()")
     case .registered(let registration):
       defer { registration.end() }
-      // RTCSetMinDebugLogLevel() でログレベルを指定すると
-      // RTCCallbackLogger 以外のログも出力されてしまい、
-      // ログ出力が二重になるので RTCSetMinDebugLogLevel() は使わない。
+      // Sora の生成より先に呼ばれる経路でもログを初期化できるよう、severity の設定より先に
+      // ログの初期化を試みる。
+      SoraLoggerOwner.shared.initializeLoggingIfNeeded()
       SoraLoggerOwner.shared.setSeverity(severity)
+      // 警告の出力中も登録を保持し、Sora.finish() が setWebRTCLogLevel の実行中として
+      // preconditionFailure になる契約を維持する。
+      SoraLoggerOwner.shared.warnInitializationFailureIfNeeded()
     }
   }
 }
@@ -801,22 +839,38 @@ final class SoraLifecycleRegistration {
   }
 }
 
-/// libwebrtc の callback logger を process-wide に保持する owner です。
+/// libwebrtc のログ出力先を process-wide に管理する owner です。
 ///
-/// `RTCCallbackLogger` の callback はログを出したスレッドで同期的に呼ばれます。libwebrtc は
-/// callback を内部の logging lock を保持したまま呼び、`start` / `stop` も同じ lock を取ります。
-/// そのため、logger を呼ぶ区間と callback が generation を読む区間を別々の lock に分け、
-/// lock の取得順が循環しないようにします。
-/// - `lifecycleLock`: `severity` の更新と `logger.stop()` / `start()` の直列化。callback は取らない
-/// - `stateLock`: `generation` の読み書き。callback はこの lock だけを取る
+/// `RTCLoggingConfig` のログ出力先は `RTCInitializeLogging(_:)` でプロセスで 1 回だけ登録でき、
+/// 登録した handler は解除できません。また `RTCLoggingConfig` の `minSeverity` は初期化時に
+/// 固定されるため、ログ出力先にはすべてのログを受け取る設定で登録し、現在の severity で SDK 側で
+/// 絞り込みます。
 ///
-/// 登録した callback は登録時の generation を保持し、現在の generation と一致しない場合は
-/// 何も出力しません。`@unchecked Sendable` としているのは、`generation` を checked `Sendable`
-/// では証明できないことと、非 `Sendable` な `RTCCallbackLogger` を保持し、`static let shared`
-/// として使うためです。
+/// ログ出力先の handler はログを出したスレッドで同期的に呼ばれます。libwebrtc はログ出力先の呼び出しを
+/// 同期化しません。handler は登録時の generation を保持し、`stop()` で進めた現在の generation と
+/// 一致しない場合や、メッセージが現在の severity より詳細な場合は出力しません。出力の最終確認と
+/// `print` は `outputLock` で直列化し、`stop()` は `outputLock` を取得してから generation を
+/// 進めるため、`stop()` の完了後に古いログが出力されることはありません。
+///
+/// lock の責務は次のとおりです。
+/// - `initializationLock`: `RTCInitializeLogging(_:)` の呼び出し、`initializationAttempted`、
+///   `initializationWarningPending` の排他
+/// - `stateLock`: `severity` と `generation` の排他
+/// - `outputLock`: ログ出力先の出力の最終確認と `print`、`stop()` / `setSeverity(_:)` の排他
+///
+/// lock の取得順は `initializationLock` → `stateLock`、`outputLock` → `stateLock` です。
+/// `initializationLock` を保持したまま `RTCInitializeLogging(_:)` や `config.addSink` を呼び、
+/// その処理中にログ出力先の handler が呼ばれた場合は `initializationLock` → `outputLock` →
+/// `stateLock` の順で取得します。`outputLock` を保持したまま `initializationLock` を取得する経路は
+/// ありません。`stateLock` は単独で取得するか、`initializationLock` または `outputLock` を保持した
+/// 状態で取得します。`stateLock` を保持したまま他の lock を取得しません。
+///
+/// `static let shared` とログ出力先の handler は任意のスレッドからアクセスするため `Sendable` が
+/// 必要です。可変状態は lock で保護していますが、コンパイラはその保護を checked `Sendable` と
+/// して検証できないため `@unchecked Sendable` としています。
 final class SoraLoggerOwner: @unchecked Sendable {
   /// process-wide な owner です。
-  static let shared = SoraLoggerOwner()
+  static let shared = SoraLoggerOwner(isProcessWide: true)
 
   /// 日時整形に使う共有 formatter です。
   ///
@@ -830,58 +884,142 @@ final class SoraLoggerOwner: @unchecked Sendable {
     return formatter
   }()
 
-  private let lifecycleLock = NSLock()
+  /// process-wide の owner かどうかです。テスト用の owner はログを初期化しません。
+  private let isProcessWide: Bool
+
+  private let initializationLock = NSLock()
   private let stateLock = NSLock()
-  private let logger = RTCCallbackLogger()
+  private let outputLock = NSLock()
+  /// `RTCInitializeLogging(_:)` を呼び出したかどうかです。
+  private var initializationAttempted = false
+  /// ログがすでに初期化されていた場合の警告が未出力かどうかです。
+  private var initializationWarningPending = false
+  private var severity: RTCLoggingSeverity = .none
   private var generation = 0
 
-  init() {
-    logger.severity = .none
+  #if DEBUG
+    /// テスト用の独立した owner を生成します。
+    ///
+    /// process-wide のログ初期化とログ出力先の登録は行いません。
+    init() {
+      isProcessWide = false
+    }
+  #endif
+
+  /// process-wide の owner を生成します。
+  private init(isProcessWide: Bool) {
+    self.isProcessWide = isProcessWide
   }
 
-  /// severity を設定し、logger を stop してから start し直します。
+  /// process-wide の WebRTC ログを初期化します。
   ///
-  /// `logger.stop()` / `start()` は `lifecycleLock` を保持したまま呼びますが、callback が取る
-  /// `stateLock` は保持しません。
-  func setSeverity(_ severity: RTCLoggingSeverity) {
-    lifecycleLock.lock()
-    defer { lifecycleLock.unlock() }
-    stateLock.lock()
-    generation += 1
-    let currentGeneration = generation
-    stateLock.unlock()
-    logger.severity = severity
-    logger.stop()
-    logger.start { [weak self] message, callbackSeverity in
-      self?.emit(message: message, severity: callbackSeverity, generation: currentGeneration)
+  /// `RTCInitializeLogging(_:)` はプロセスで 1 回だけ有効です。すでにログが初期化されている場合
+  /// (同じプロセス内で WebRTC を利用する他のコードが `RTCInitializeLogging(_:)` を呼んだ場合や、
+  /// WebRTC が既にログを出力した場合) は戻り値が `false` になるため、SDK からはログを出力できない
+  /// 旨の警告を後から出力できるよう保留し、以降も初期化を試みません。警告は
+  /// `warnInitializationFailureIfNeeded()` が `Sora` の static 初期化の外から出力します。
+  ///
+  /// `RTCInitializeLogging(_:)` の呼び出しは `initializationLock` で排他します。
+  /// `initializationLock` を保持したまま `currentGeneration()` で `stateLock` を取得しますが、
+  /// `RTCInitializeLogging(_:)` と `config.addSink` はログ出力先の handler が取る `stateLock` や
+  /// `outputLock` を保持せずに呼びます。`RTCInitializeLogging(_:)` や `config.addSink` の処理中に
+  /// ログが出力されても、ログ出力先の handler が lock を待って deadlock しないようにするためです。
+  func initializeLoggingIfNeeded() {
+    guard isProcessWide else {
+      return
+    }
+    initializationLock.lock()
+    defer { initializationLock.unlock() }
+    guard !initializationAttempted else {
+      return
+    }
+    initializationAttempted = true
+    let config = RTCLoggingConfig()
+    // ログ出力先にはすべてのログを渡し、出力するかどうかは現在の severity で判定する。
+    config.minSeverity = .verbose
+    config.logThreads = false
+    config.logTimestamps = false
+    // debugSeverity は変更しない。libwebrtc の標準エラー出力への出力閾値であり、SDK の既定 severity
+    // (.none) とは別の値である。release ビルドの WebRTC の既定値 (none) を維持する。
+    let registrationGeneration = currentGeneration()
+    config.addSink { [weak owner = SoraLoggerOwner.shared] message, severity in
+      owner?.emit(message: message, severity: severity, generation: registrationGeneration)
+    }
+    if !RTCInitializeLogging(config) {
+      initializationWarningPending = true
     }
   }
 
-  /// logger を停止します。
+  /// 初回の初期化試行でログがすでに初期化されていた場合に、警告を 1 回だけ出力します。
   ///
-  /// 停止後に届いた callback は generation が一致しないため出力しません。ただし generation の確認を
-  /// 通過した callback が `print` 中の場合、その 1 件は停止と競合して出力され得ます。
+  /// `Logger` の利用者 handler を `Sora` の static 初期化中に同期実行すると、handler が
+  /// `Sora.shared` や `Sora()` を参照した場合に static 初期化へ再入して deadlock します。
+  /// このメソッドは `Sora` の static 初期化の外 (`Sora` の生成処理の末尾でスケジュールした
+  /// 非同期処理か、`Sora.setWebRTCLogLevel(_:)` の lifecycle 登録中) から呼びます。
+  func warnInitializationFailureIfNeeded() {
+    initializationLock.lock()
+    let pending = initializationWarningPending
+    initializationWarningPending = false
+    initializationLock.unlock()
+    guard pending else {
+      return
+    }
+    Logger.warn(
+      type: .sora,
+      message: "failed to initialize WebRTC logging: logging is already initialized")
+  }
+
+  /// ログの閾値を設定します。
+  ///
+  /// generation は進めません。generation を進めるのはログ出力先の登録を無効化する `stop()` だけです。
+  /// 出力の最終確認と `print` は `outputLock` で直列化するため、このメソッドは実行中の出力が
+  /// 完了してから severity を更新します。このメソッドの完了後は新しい severity でログが
+  /// 絞り込まれます。
+  func setSeverity(_ severity: RTCLoggingSeverity) {
+    outputLock.lock()
+    defer { outputLock.unlock() }
+    stateLock.lock()
+    self.severity = severity
+    stateLock.unlock()
+  }
+
+  /// SDK のログ出力先からの出力を停止します。
+  ///
+  /// `RTCLoggingConfig` のログ出力先は解除できないため、generation を進めます。登録時の generation を
+  /// 持つ handler は、停止後に届いたメッセージを generation の不一致で出力しません。
+  /// `outputLock` を取得してから generation を進めるため、`stop()` は実行中の `print` の完了を
+  /// 待ち、`stop()` の完了後に古いログが出力されることはありません。
   func stop() {
-    lifecycleLock.lock()
-    defer { lifecycleLock.unlock() }
+    outputLock.lock()
+    defer { outputLock.unlock() }
     stateLock.lock()
     generation += 1
     stateLock.unlock()
-    logger.stop()
   }
 
-  /// 指定した generation の callback を出力してよいかを返します。
-  func shouldEmit(generation: Int) -> Bool {
+  /// 指定した generation と severity のログを出力してよいかを返します。
+  ///
+  /// generation が現在の値と一致し、現在の severity とメッセージの severity がともに `.none` ではなく、
+  /// メッセージの severity が現在の severity 以上の場合だけ `true` を返します。
+  func shouldEmit(generation: Int, severity messageSeverity: RTCLoggingSeverity) -> Bool {
     stateLock.lock()
     defer { stateLock.unlock() }
-    return self.generation == generation
+    guard self.generation == generation else {
+      return false
+    }
+    guard severity != .none, messageSeverity != .none else {
+      return false
+    }
+    return messageSeverity.rawValue >= severity.rawValue
   }
 
-  /// callback を 1 件出力します。
+  /// ログ出力先の handler から受け取ったログを 1 件出力します。
   ///
-  /// generation の確認だけを lock で行い、日時整形と `print` は lock の外で行います。
+  /// 出力対象外のログで `outputLock` を取らないよう、先に `stateLock` だけで判定します。
+  /// 出力する場合は日時とログ行を整形してから `outputLock` を取得し、`stateLock` で generation と
+  /// severity を再確認して `print` します。
   private func emit(message: String, severity: RTCLoggingSeverity, generation: Int) {
-    guard shouldEmit(generation: generation) else {
+    guard shouldEmit(generation: generation, severity: severity) else {
       return
     }
     let severityName: String
@@ -900,17 +1038,27 @@ final class SoraLoggerOwner: @unchecked Sendable {
       return
     }
     let timestamp = Date()
-    print(
+    let line =
       "\(Self.dateFormatter.string(from: timestamp)) libwebrtc \(severityName): \(message.trimmingCharacters(in: .whitespacesAndNewlines))"
-    )
+    outputLock.lock()
+    defer { outputLock.unlock() }
+    guard shouldEmit(generation: generation, severity: severity) else {
+      return
+    }
+    print(line)
+  }
+
+  /// 現在の generation を返します。
+  private func currentGeneration() -> Int {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return generation
   }
 
   #if DEBUG
     /// 現在の generation です。テストから参照するために internal にしています。
     var currentGenerationForTesting: Int {
-      stateLock.lock()
-      defer { stateLock.unlock() }
-      return generation
+      currentGeneration()
     }
   #endif
 }
