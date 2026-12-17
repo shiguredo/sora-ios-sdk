@@ -1,7 +1,7 @@
 # libwebrtc を m160 に更新する
 
 - Created: 2026-12-08
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-17
 - Branch: feature/update-libwebrtc-m160
 - Polished: 2026-12-08
 
@@ -42,10 +42,11 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 
 ### 公開 API への影響
 
-`Sora.setWebRTCLogLevel(_:)` のシグネチャは変わらない。ただし、WebRTC のログ初期化はプロセスで 1 回だけ有効であるため、次の制約が生じる。
+`Sora.setWebRTCLogLevel(_:)` のシグネチャは変わらず、既存の呼び出しは変更不要である。SDK が出力する libwebrtc ログの形式も変わらない。ただし、WebRTC のログ初期化はプロセスで 1 回だけ有効であるため、次の制約が生じる。
 
-- アプリの他の WebRTC 利用者が先にログを初期化している場合 (`RTCInitializeLogging(_:)` を呼んだ場合や、WebRTC が既定のログ設定を初期化した場合) は、SDK は sink を登録できない。この場合は WebRTC のログを SDK から出力できない。
-- SDK が先にログを初期化した場合は、他の WebRTC 利用者が後から `RTCInitializeLogging(_:)` で独自の sink を登録できない。
+- libwebrtc 側で削除された `RTCCallbackLogger` や `RTCSetMinDebugLogLevel()` をアプリが直接利用している場合は、代替として `RTCLoggingConfig` と `RTCInitializeLogging(_:)` へ移行する必要がある。
+- 同じプロセス内で WebRTC を利用する他のコードが先にログを初期化している場合 (`RTCInitializeLogging(_:)` を呼んだ場合や、WebRTC が既定のログ設定を初期化した場合) は、SDK は sink を登録できない。この場合は WebRTC のログを SDK から出力できない。
+- SDK が先にログを初期化した場合は、同じプロセス内で WebRTC を利用する他のコードが後から `RTCInitializeLogging(_:)` を呼んでも、そのログ設定は反映されない。
 
 どちらの場合も `preconditionFailure` にはせず、挙動と制約をドキュメントに記載する。`Sora.finish()` は SDK の sink からの出力を停止する (WebRTC 全体のログ設定は戻せない)。
 
@@ -59,7 +60,7 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
   - `RTCLogSinkHandler` が受け取るメッセージは `RTCCallbackLogger` と同じ `DefaultLogLine()` 形式なので、SDK の出力形式は変更しない。
   - `RTCInitializeLogging(_:)` は `Sora.initialize()` の `RTCInitializeSSL()` より前と、`Sora.setWebRTCLogLevel(_:)` の入口で呼ぶ。
   - `SoraLoggerOwner` に process 内で 1 回だけ初期化する状態を持ち、`RTCInitializeLogging(_:)` は 1 回だけ呼ぶ。初回の戻り値だけを外部衝突として扱う。
-  - 初回の `RTCInitializeLogging(_:)` が `false` を返した場合 (他の WebRTC 利用者が先にログを初期化した場合) は、SDK から WebRTC ログを出力できない。この場合は `preconditionFailure` にせず、SDK の `Logger` に警告を出し、ドキュメントに制約を記載する。
+  - 初回の `RTCInitializeLogging(_:)` が `false` を返した場合 (同じプロセス内で WebRTC を利用する他のコードが先にログを初期化した場合) は、SDK から WebRTC ログを出力できない。この場合は `preconditionFailure` にせず、SDK の `Logger` に警告を出し、ドキュメントに制約を記載する。
 - `SoraLoggerOwner` の generation 管理は、sink の登録を無効化する契約として維持する。`setSeverity` は generation を進めず、`stop` で進める。停止後に届いた sink のメッセージは generation の不一致で出力しない。`SoraLoggerOwnerTests` の generation の期待値は、この契約に合わせて更新する (`setSeverity` で generation が進むことを期待するテストは削除するか、進まないことを検証するテストに置き換える)。
 - `Sora/AudioDeviceModuleWrapper.swift` と `Sora/NativePeerChannelFactory.swift` のコメントは m156 の時点で network thread を前提にしており、m160 でも正しいため変更しない。
 - 上記以外の SDK のソースコード変更は行わない。検証で修正が必要と判明した場合だけ、本 issue で対応する。
@@ -76,7 +77,7 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 - `make build` とユニットテストが成功すること
 - `make consumer-build SCHEME=ConsumerCore` と `make api-check-fresh` が成功し、公開 API に差分がないこと
 - `RTCCallbackLogger` への参照が SDK とテストからなくなり、`Sora.setWebRTCLogLevel(_:)` が既定の非出力、実行中の severity 変更 (sink の登録後に複数回変更しても generation が変わらず出力が継続する)、`Sora.finish()` 後に SDK の sink から出力されないことを満たすこと
-- 初回の `RTCInitializeLogging(_:)` が `false` を返した場合の挙動と、他の WebRTC 利用者との初期化順序の制約が定義され、ドキュメントに記載されていること
+- 初回の `RTCInitializeLogging(_:)` が `false` を返した場合の挙動と、同じプロセス内で WebRTC を利用する他のコードとの初期化順序の制約が定義され、ドキュメントに記載されていること
 - `.github/workflows/e2e-test.yml` と同じ手順の E2E と TSAN が成功すること
 - 実機で「検証内容」の各項目を確認し、結果と検証環境を「解決方法」に記録していること
 - `THIRD_PARTY_LICENSES.md` が新しい `LICENSE.md` (`.build/artifacts/sora-ios-sdk/WebRTC/WebRTC.xcframework/LICENSE.md`) の全ライセンスを反映していること
@@ -84,7 +85,35 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 
 ## 解決方法
 
-更新と検証の結果をここに記録する。
+libwebrtc を m156.8078.5.1 から m160.8195.0.1 に更新し、2026-12-17 に closed にした。更新と検証の結果は commit `2b71fec1` に記録した。
+
+- `Package.swift` の `libwebrtcVersion` を `m160.8195.0.1`、`WebRTC` の checksum を `00ac223ad879ab559e4a73918acac737ecf40a8225f255fefb5e20200b123c95` に更新し、`Sora/PackageInfo.swift` の `WebRTCInfo` を `M160` / `8195` / `0` / `1` / `af168e84bf68c2224eb4646cb142d0552276cf8e` に更新した。
+- `SoraLoggerOwner` を `RTCCallbackLogger` から `RTCLoggingConfig` と `RTCInitializeLogging(_:)` に移行した。ログ初期化の失敗時は SDK の `Logger` に警告を出力し、`Sora.setWebRTCLogLevel(_:)` の実行中 severity 変更と `Sora.finish()` 後の出力停止を維持した。
+- `Sora` の static 初期化中に `Logger` の出力 handler が再入して deadlock またはクラッシュする問題を修正し、初期化ログと失敗警告を安全なタイミングへ移した。
+- `SoraTests/SoraLoggerOwnerTests.swift` を severity と generation の契約に合わせて更新し、再入の回帰テストを実施した。
+- `README.md`、`skills/sora-ios-sdk/SKILL.md`、`CHANGES.md`、`THIRD_PARTY_LICENSES.md` を更新した。
+
+### 検証環境
+
+- 端末: iPhone 14 (iPhone14,7)、iPad Air (5th generation) (iPad13,16)
+- OS: iOS 27.2.1 (24B156)、iPadOS 27.2.1 (24B156)
+- Xcode: 27.0 (27A266a)、iPhoneOS 27.0 SDK
+- Sora iOS SDK: 2027.1.0-canary.0
+- libwebrtc: m160.8195.0.1 (`M160` / `8195` / `0` / `1` / `af168e84bf68c2224eb4646cb142d0552276cf8e`)
+- CI: Xcode 26.6 (17F113)、iphoneos26.5、iPhone 17 Pro Simulator OS 26.5
+
+### 実機で確認した結果
+
+iPhone 14 と iPad Air (5th generation) の両方で検証内容の実機確認項目を確認し、問題なかった。主な確認項目は WebRTC ログ、録音の pause / resume とハードミュート、ステレオ出力、スポットライト、コーデック (H.265 を含む)、TURN-TLS / プロキシ、接続と解放の繰り返し (dealloc)、音声、統計である。
+
+### 自動テスト (CI)
+
+- ユニットテスト: 708 件実行、43 件スキップ、0 件失敗 (Xcode 27.0 / iPhone 17 Pro Simulator OS 26.5)
+- Build: success (Xcode 26.6 / iphoneos26.5)
+- Consumer Test: success (`make consumer-build`、`api-check-fresh` を含む)
+- E2E Test: success (Xcode 26.6 / iPhone 17 Pro Simulator OS 26.5、e2e / tsan の両ジョブ)
+- `api-baseline` の再生成で差分なし、`make api-check` も成功
+- `swift package resolve` で取得した `WebRTC.xcframework` の checksum と `build_info.json` の値が一致
 
 ## 検証内容
 
@@ -104,7 +133,7 @@ m160.8195.0.1 は 2026-12-07 にリリースされた `M160.8195@{#0}` で、`WE
 - severity を複数回変更しても sink の登録時の generation が変わらず、変更後の severity で出力が継続すること
 - `Sora.finish()` の後に sink が呼ばれても出力されず、`stop()` で generation が進むこと
 - release ビルドで stderr に同じログが二重に出力されないこと
-- `Sora.setWebRTCLogLevel(_:)` を `Sora.shared` より先に呼ぶ経路、`Sora.shared` を先に初期化してから `Sora.setWebRTCLogLevel(_:)` を呼ぶ経路、他の WebRTC 利用者が先に `RTCInitializeLogging(_:)` を呼ぶ経路の 3 つを確認し、ドキュメントの記載と一致すること
+- `Sora.setWebRTCLogLevel(_:)` を `Sora.shared` より先に呼ぶ経路、`Sora.shared` を先に初期化してから `Sora.setWebRTCLogLevel(_:)` を呼ぶ経路、同じプロセス内で WebRTC を利用する他のコードが先に `RTCInitializeLogging(_:)` を呼ぶ経路の 3 つを確認し、ドキュメントの記載と一致すること
 - `SoraTests/SoraLoggerOwnerTests.swift` が成功すること
 
 ### 3. 録音の pause / resume とハードミュート

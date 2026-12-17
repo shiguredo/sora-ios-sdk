@@ -156,7 +156,8 @@ final class LoggerCallUnderLockTests: XCTestCase {
 
   override func setUp() {
     super.setUp()
-    // handler から `Sora.shared` を最初に読むと遅延初期化が再帰するため、先に初期化しておく。
+    // Sora の初回初期化の同期処理をテスト本体より先に済ませる。初期化完了ログと失敗警告は
+    // 非同期のため、この時点では出力完了を待たない。
     _ = Sora.shared
     originalLevel = Logger.shared.level
     originalGroups = Logger.shared.groups

@@ -7,19 +7,19 @@ public enum SDKInfo {
 /// WebRTC フレームワークの情報を表します。
 public enum WebRTCInfo {
   /// WebRTC フレームワークのバージョン
-  public static let version = "M156"
+  public static let version = "M160"
 
   /// WebRTC の branch-heads
-  public static let branch = "8078"
+  public static let branch = "8195"
 
   /// WebRTC フレームワークのコミットポジション
-  public static let commitPosition = "5"
+  public static let commitPosition = "0"
 
   /// WebRTC フレームワークのメンテナンスバージョン
   public static let maintenanceVersion = "1"
 
   /// WebRTC フレームワークのソースコードのリビジョン
-  public static let revision = "2a990ce0ccd00a3ad449f2201a8e5c2dad53177d"
+  public static let revision = "af168e84bf68c2224eb4646cb142d0552276cf8e"
 
   /// WebRTC フレームワークのソースコードのリビジョン (短縮版)
   public static var shortRevision: String {
