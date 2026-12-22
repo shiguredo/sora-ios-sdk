@@ -1,0 +1,338 @@
+# Xcode 26.6 / iphoneos26.5 で strict memory safety mode と Safe C++ Interop の
+# 挙動を確認するための一時的な検証 workflow です。恒久的な CI には含めません。
+name: Temp Verify Xcode 26.6
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+    - feature/debug-xcode-26-6-verification
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      XCODE: /Applications/Xcode_26.6.app
+      XCODE_SDK: iphoneos26.5
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Select Xcode 26.6
+      shell: bash
+      run: |
+        if [ ! -d "$XCODE" ]; then
+          echo "Xcode 26.6 was not found at $XCODE"
+          ls /Applications | grep -i Xcode || true
+          exit 1
+        fi
+        sudo xcode-select -s "$XCODE/Contents/Developer"
+        xcodebuild -version
+        swift --version
+        SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+        echo "iphoneos SDK version: $SDK_VERSION"
+        if [ "$SDK_VERSION" != "26.5" ]; then
+          echo "Expected iphoneos26.5 but got $SDK_VERSION"
+          exit 1
+        fi
+
+    # Sora の Swift ソースを対象 Xcode で型検査し、StrictMemorySafety の診断を集める。
+    - name: Check Sora strict memory safety diagnostics
+      shell: bash
+      run: |
+        set +e
+        OUT="$RUNNER_TEMP/verify-results"
+        mkdir -p "$OUT"
+        cd "$GITHUB_WORKSPACE"
+
+        xcodebuild \
+          -scheme Sora \
+          -sdk "${{ env.XCODE_SDK }}" \
+          -derivedDataPath build \
+          -destination 'generic/platform=iOS' \
+          -resolvePackageDependencies \
+          > "$OUT/package-resolve.log" 2>&1
+        RESOLVE_STATUS=$?
+        echo "resolve_status=$RESOLVE_STATUS" > "$OUT/sora-strict-status"
+
+        WEBRTC=$(find build -type d -name 'WebRTC.xcframework' -print -quit)
+        if [ "$RESOLVE_STATUS" -ne 0 ] || [ -z "$WEBRTC" ] || [ ! -d "$WEBRTC/ios-arm64" ]; then
+          echo "WebRTC.xcframework could not be resolved"
+          tail -20 "$OUT/package-resolve.log"
+          exit 0
+        fi
+
+        mkdir -p "$RUNNER_TEMP/sora-module-cache"
+        xcrun --sdk iphoneos swiftc \
+          -disable-sandbox \
+          -typecheck \
+          -swift-version 6 \
+          -strict-memory-safety \
+          -target arm64-apple-ios14.0 \
+          -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+          -F "$WEBRTC/ios-arm64" \
+          -module-cache-path "$RUNNER_TEMP/sora-module-cache" \
+          -module-name Sora \
+          $(find Sora -name '*.swift' | sort) \
+          > "$OUT/sora-strict.log" 2>&1
+        TYPECHECK_STATUS=$?
+
+        grep -E 'Sora/[^:]+:[0-9]+:[0-9]+: warning:.*#StrictMemorySafety' \
+          "$OUT/sora-strict.log" > "$OUT/sora-strict-warnings.txt"
+        grep -E 'Sora/[^:]+:[0-9]+:[0-9]+: warning:.*#StrictMemorySafety' \
+          "$OUT/sora-strict.log" | sed 's/: warning.*//' | sort -u \
+          > "$OUT/sora-strict-locations.txt"
+        COUNT=$(wc -l < "$OUT/sora-strict-locations.txt" | tr -d ' ')
+
+        echo "typecheck_status=$TYPECHECK_STATUS" >> "$OUT/sora-strict-status"
+        echo "strict_diagnostic_count=$COUNT" >> "$OUT/sora-strict-status"
+        echo "typecheck_status=$TYPECHECK_STATUS"
+        echo "strict_diagnostic_count=$COUNT"
+
+        if [ "$TYPECHECK_STATUS" -ne 0 ]; then
+          echo "--- typecheck errors ---"
+          grep -E 'error:' "$OUT/sora-strict.log" | head -20
+        fi
+        exit 0
+
+    # SwiftPM の .strictMemorySafety() が対象 Xcode で有効になるかを確認する。
+    - name: Check SwiftPM strict memory safety setting
+      shell: bash
+      run: |
+        set +e
+        OUT="$RUNNER_TEMP/verify-results"
+        mkdir -p "$OUT"
+        PKG="$RUNNER_TEMP/strict-spm-probe"
+        rm -rf "$PKG"
+        mkdir -p "$PKG/Sources/Probe"
+
+        cat > "$PKG/Package.swift" <<'EOF'
+        // swift-tools-version:6.3
+        import PackageDescription
+
+        let package = Package(
+          name: "StrictProbe",
+          targets: [
+            .target(
+              name: "Probe",
+              swiftSettings: [
+                .strictMemorySafety()
+              ]
+            )
+          ]
+        )
+        EOF
+        cat > "$PKG/Sources/Probe/Probe.swift" <<'EOF'
+        public func usePointer() -> Int {
+          let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+          defer { buffer.deallocate() }
+          buffer.initialize(to: 1)
+          return Int(buffer.pointee)
+        }
+        EOF
+
+        (cd "$PKG" && xcrun swift build -v) > "$OUT/spm-build.log" 2>&1
+        STATUS=$?
+        FLAG_COUNT=$(grep -c -- '-strict-memory-safety' "$OUT/spm-build.log")
+        WARNING_COUNT=$(grep -c '#StrictMemorySafety' "$OUT/spm-build.log")
+
+        echo "spm_build_status=$STATUS" > "$OUT/spm-status"
+        echo "flag_occurrences=$FLAG_COUNT" >> "$OUT/spm-status"
+        echo "strict_warning_mentions=$WARNING_COUNT" >> "$OUT/spm-status"
+        echo "spm_build_status=$STATUS"
+        echo "flag_occurrences=$FLAG_COUNT"
+        echo "strict_warning_mentions=$WARNING_COUNT"
+        exit 0
+
+    # C 関数に __counted_by と __noescape を付けたときの Span overload を確認する。
+    - name: Check C function safe overload
+      shell: bash
+      run: |
+        set +e
+        OUT="$RUNNER_TEMP/verify-results"
+        mkdir -p "$OUT"
+        PROBE="$RUNNER_TEMP/c-probe"
+        rm -rf "$PROBE"
+        mkdir -p "$PROBE"
+        mkdir -p "$RUNNER_TEMP/c-probe-mcache"
+
+        cat > "$PROBE/test.h" <<'EOF'
+        #include <ptrcheck.h>
+        #include <lifetimebound.h>
+
+        int sum_values(const int * __counted_by(len) values __noescape, int len);
+        EOF
+        cat > "$PROBE/module.modulemap" <<'EOF'
+        module CTest {
+          header "test.h"
+          export *
+        }
+        EOF
+        cat > "$PROBE/span.swift" <<'EOF'
+        import CTest
+
+        func useSum(_ values: Span<Int32>) -> Int32 {
+          return sum_values(values)
+        }
+        EOF
+
+        : > "$OUT/c-probe-status"
+        xcrun --sdk iphoneos swiftc \
+          -disable-sandbox \
+          -typecheck \
+          -swift-version 6 \
+          -target arm64-apple-ios14.0 \
+          -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+          -I "$PROBE" \
+          -module-cache-path "$RUNNER_TEMP/c-probe-mcache" \
+          "$PROBE/span.swift" \
+          > "$OUT/c-without-flag.log" 2>&1
+        echo "c_without_flag=$?" >> "$OUT/c-probe-status"
+
+        xcrun --sdk iphoneos swiftc \
+          -disable-sandbox \
+          -typecheck \
+          -swift-version 6 \
+          -target arm64-apple-ios14.0 \
+          -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+          -I "$PROBE" \
+          -module-cache-path "$RUNNER_TEMP/c-probe-mcache" \
+          -enable-experimental-feature SafeInteropWrappers \
+          "$PROBE/span.swift" \
+          > "$OUT/c-with-flag.log" 2>&1
+        echo "c_with_flag=$?" >> "$OUT/c-probe-status"
+
+        cat "$OUT/c-probe-status"
+        echo "--- without flag ---"
+        grep -E 'error:|warning:' "$OUT/c-without-flag.log" | head -5
+        echo "--- with flag ---"
+        grep -E 'error:|warning:' "$OUT/c-with-flag.log" | head -5
+        exit 0
+
+    # Objective-C クラスのメソッドには bounds annotation による safe overload が
+    # 生成されないことを確認する。
+    - name: Check Objective-C class method overload
+      shell: bash
+      run: |
+        set +e
+        OUT="$RUNNER_TEMP/verify-results"
+        mkdir -p "$OUT"
+        PROBE="$RUNNER_TEMP/objc-probe"
+        rm -rf "$PROBE"
+        mkdir -p "$PROBE"
+        mkdir -p "$RUNNER_TEMP/objc-probe-mcache"
+
+        cat > "$PROBE/test.h" <<'EOF'
+        #include <ptrcheck.h>
+        #include <lifetimebound.h>
+        #import <Foundation/Foundation.h>
+
+        @interface RTCThing : NSObject
+        - (int)sumValues:(const int * __counted_by(len) __noescape)values len:(int)len;
+        @end
+        EOF
+        cat > "$PROBE/module.modulemap" <<'EOF'
+        module CObjC {
+          header "test.h"
+          export *
+        }
+        EOF
+        cat > "$PROBE/objc.swift" <<'EOF'
+        import CObjC
+
+        func useObjC(_ thing: RTCThing, _ values: Span<Int32>) -> Int32 {
+          return thing.sumValues(values, len: Int32(values.count))
+        }
+        EOF
+
+        : > "$OUT/objc-probe-status"
+        xcrun --sdk iphoneos swiftc \
+          -disable-sandbox \
+          -typecheck \
+          -swift-version 6 \
+          -target arm64-apple-ios14.0 \
+          -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+          -I "$PROBE" \
+          -module-cache-path "$RUNNER_TEMP/objc-probe-mcache" \
+          "$PROBE/objc.swift" \
+          > "$OUT/objc-without-flag.log" 2>&1
+        echo "objc_without_flag=$?" >> "$OUT/objc-probe-status"
+
+        xcrun --sdk iphoneos swiftc \
+          -disable-sandbox \
+          -typecheck \
+          -swift-version 6 \
+          -target arm64-apple-ios14.0 \
+          -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+          -I "$PROBE" \
+          -module-cache-path "$RUNNER_TEMP/objc-probe-mcache" \
+          -enable-experimental-feature SafeInteropWrappers \
+          "$PROBE/objc.swift" \
+          > "$OUT/objc-with-flag.log" 2>&1
+        echo "objc_with_flag=$?" >> "$OUT/objc-probe-status"
+
+        cat "$OUT/objc-probe-status"
+        echo "--- without flag ---"
+        grep -E 'error:|warning:' "$OUT/objc-without-flag.log" | head -5
+        echo "--- with flag ---"
+        grep -E 'error:|warning:' "$OUT/objc-with-flag.log" | head -5
+        exit 0
+
+    - name: Print verification summary
+      if: always()
+      shell: bash
+      run: |
+        set +e
+        OUT="$RUNNER_TEMP/verify-results"
+        FAIL=0
+
+        echo "=== status files ==="
+        for f in "$OUT"/*-status; do
+          [ -f "$f" ] || continue
+          echo "--- $(basename "$f")"
+          cat "$f"
+        done
+
+        echo "=== Sora strict memory safety warnings ==="
+        if [ -f "$OUT/sora-strict-warnings.txt" ]; then
+          cat "$OUT/sora-strict-warnings.txt"
+        else
+          echo "sora-strict-warnings.txt was not created"
+        fi
+
+        echo "=== evaluation ==="
+        if grep -q '^typecheck_status=0$' "$OUT/sora-strict-status" 2>/dev/null && \
+           grep -q '^strict_diagnostic_count=52$' "$OUT/sora-strict-status" 2>/dev/null; then
+          echo "PASS: Sora strict typecheck produced 52 diagnostics"
+        else
+          echo "FAIL: Sora strict typecheck did not produce the expected 52 diagnostics"
+          FAIL=1
+        fi
+
+        if grep -q '^spm_build_status=0$' "$OUT/spm-status" 2>/dev/null && \
+           [ -f "$OUT/spm-build.log" ] && \
+           [ "$(grep -c -- '-strict-memory-safety' "$OUT/spm-build.log")" -gt 0 ] && \
+           [ "$(grep -c '#StrictMemorySafety' "$OUT/spm-build.log")" -gt 0 ]; then
+          echo "PASS: SwiftPM .strictMemorySafety() emits -strict-memory-safety and warnings"
+        else
+          echo "FAIL: SwiftPM .strictMemorySafety() behavior differs from expectations"
+          FAIL=1
+        fi
+
+        if grep -q '^c_without_flag=[1-9]' "$OUT/c-probe-status" 2>/dev/null && \
+           grep -q '^c_with_flag=0$' "$OUT/c-probe-status" 2>/dev/null; then
+          echo "PASS: C Span overload requires -enable-experimental-feature SafeInteropWrappers"
+        else
+          echo "FAIL: C Span overload behavior differs from expectations"
+          FAIL=1
+        fi
+
+        if grep -q '^objc_without_flag=[1-9]' "$OUT/objc-probe-status" 2>/dev/null && \
+           grep -q '^objc_with_flag=[1-9]' "$OUT/objc-probe-status" 2>/dev/null; then
+          echo "PASS: Objective-C class method does not get a Span overload"
+        else
+          echo "FAIL: Objective-C class method behavior differs from expectations"
+          FAIL=1
+        fi
+
+        exit $FAIL
