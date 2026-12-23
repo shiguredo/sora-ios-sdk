@@ -8,7 +8,14 @@ import zlib
 //
 // TODO: iOS 12 のサポートが不要になれば、 Compression Framework の関数を、 NSData の compressed(using), decompressed(using:) に書き換えることができる
 // それに伴い、処理に必要なバッファーのサイズを指定する必要もなくなる
-private enum ZLibUtil {
+/// zlib のヘッダーとチェックサムを含む圧縮データを扱う内部ユーティリティです。
+///
+/// `unzip` の境界値をテストから直接検証できるよう internal にしています。
+/// 公開 API ではありません。
+enum ZLibUtil {
+  /// `zip` の出力バッファ長と、`unzip` が成功として扱う展開結果の最大長です。
+  static let bufferSize = 262_144
+
   static func zip(_ input: Data) -> Data? {
     if input.isEmpty {
       return nil
@@ -18,7 +25,6 @@ private enum ZLibUtil {
     // 2021年10月時点では、 DataChannel の最大メッセージサイズは 262,144 バイトだが、これを拡張する RFC が提案されている
     // https://sora-doc.shiguredo.jp/DATA_CHANNEL_SIGNALING#48cff8
     // https://www.rfc-editor.org/rfc/rfc8260.html
-    let bufferSize = 262_144
     // compression_encode_buffer に渡す出力バッファ。最大 bufferSize バイトまで書き込む。
     // 関数内で確保と解放を対にし、defer で確実に解放する。
     let destinationBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
@@ -66,11 +72,10 @@ private enum ZLibUtil {
     }
 
     // TODO: zip と同様に、stream を利用して解凍する API、もしくは NSData の decompressed(using:) を使用することを検討する
-    let bufferSize = 262_144
-    // 出力バッファを確保する。解凍結果が bufferSize を超えると compression_decode_buffer は
-    // 0 を返し、その場合は明示的に解放する。成功時は Data(bytesNoCopy:deallocator:) に
-    // 所有権を移す。
-    let destinationBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+    // compression_decode_buffer は出力バッファが不足すると先頭 dst_size バイトを書いて
+    // dst_size を返す。bufferSize を超える結果を検出できるよう 1 バイト多く確保する。
+    // このバッファは allocate で確保するため、すべての経路で deallocate で解放する。
+    let destinationBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize + 1)
 
     var sourceBuffer = [UInt8](input)
 
@@ -81,24 +86,35 @@ private enum ZLibUtil {
     let checksum = Data(sourceBuffer.suffix(4))
     sourceBuffer.removeLast(4)
 
-    // sourceBuffer は呼び出しの間だけ有効。destinationBuffer は bufferSize バイトの範囲内へ
+    // sourceBuffer は呼び出しの間だけ有効。destinationBuffer は bufferSize + 1 バイトの範囲内へ
     // 書き込み、戻り値の size を確認してから Data を作る。
     let size = unsafe compression_decode_buffer(
-      destinationBuffer, bufferSize,
+      destinationBuffer, bufferSize + 1,
       &sourceBuffer, sourceBuffer.count,
       nil,
       COMPRESSION_ZLIB)
 
-    if size == 0 {
-      // 正常系では Data(bytesNoCopy:deallocator:.free) で所有権を移譲するが、
-      // このパスでは Data を生成しないため明示的に解放する
+    // size == 0 は展開結果が空の場合や不正な圧縮データを表す。展開結果が bufferSize を
+    // 超える場合は、bufferSize + 1 バイトの確保バッファにちょうど収まる場合と、
+    // バッファ不足で切り詰めた場合のどちらでも size > bufferSize になるため、
+    // どちらも成功として扱わず、バッファを解放して失敗を返す。
+    // size == bufferSize は正当な最大長の展開結果として成功のまま扱う。
+    guard size > 0, size <= bufferSize else {
       unsafe destinationBuffer.deallocate()
       return nil
     }
 
-    // 成功時は destinationBuffer の所有権を Data に移し、Data の deallocator (.free) が解放する。
-    // 以降この関数では destinationBuffer を解放しない。
-    let data = unsafe Data(bytesNoCopy: destinationBuffer, count: size, deallocator: .free)
+    // 成功時は destinationBuffer の所有権を Data に移す。allocate で確保したメモリは
+    // deallocate で解放する契約のため、Data の deallocator でも同じ方法で解放する。
+    // チェックサム不一致で nil を返す場合も、Data の初期化時または解放時に
+    // 同じ deallocator が 1 回だけバッファを解放する。
+    let data = unsafe Data(
+      bytesNoCopy: destinationBuffer,
+      count: size,
+      deallocator: .custom { pointer, _ in
+        // destinationBuffer は UInt8 のポインタとして確保したため、その型に戻して解放する。
+        unsafe pointer.assumingMemoryBound(to: UInt8.self).deallocate()
+      })
 
     // Data の withUnsafeBytes が渡すポインタは closure の間だけ有効。data は空でないため
     // baseAddress は非 nil で、data.count バイトの範囲を adler32 に渡す。
@@ -232,7 +248,9 @@ class BasicDataChannelDelegate: NSObject, RTCDataChannelDelegate {
     }
 
     guard let data = dc.compress ? ZLibUtil.unzip(buffer.data) : buffer.data else {
-      Logger.error(type: .dataChannel, message: "failed to decompress data channel message")
+      Logger.error(
+        type: .dataChannel,
+        message: "failed to decompress data channel message: label => \(dataChannel.label)")
       return
     }
 
