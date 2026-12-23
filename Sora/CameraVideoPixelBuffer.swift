@@ -130,16 +130,22 @@ enum CameraVideoPixelBuffer {
       let yValue =
         pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ? Int32(16) : Int32(0)
       for plane in 0..<CVPixelBufferGetPlaneCount(pixelBuffer) {
-        guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, plane) else {
+        // CVPixelBufferLockBaseAddress でロックしている間だけ、各 plane の先頭 ポインタ と
+        // stride / height を使う。plane は CVPixelBufferGetPlaneCount 未満に限定している。
+        guard let base = unsafe CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, plane) else {
           return false
         }
         let stride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, plane)
         let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, plane)
-        memset(base, plane == 0 ? yValue : 128, stride * height)
+        // stride * height はロック中の plane の範囲内に収まる。plane 0 は Y plane、
+        // plane 1 は UV plane のため、書き込む値が異なる。
+        unsafe memset(base, plane == 0 ? yValue : 128, stride * height)
       }
       return true
     case kCVPixelFormatType_32BGRA, kCVPixelFormatType_32ARGB:
-      guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+      // lock 中の pixel buffer の先頭 ポインタ を使い、stride と高さの範囲内で UInt32 の
+      // 画素を書き込む。
+      guard let base = unsafe CVPixelBufferGetBaseAddress(pixelBuffer) else {
         return false
       }
       let stride = CVPixelBufferGetBytesPerRow(pixelBuffer)
@@ -148,11 +154,13 @@ enum CameraVideoPixelBuffer {
       // UInt32 でそれぞれ 0xFF000000 / 0x000000FF になる。
       let value: UInt32 =
         pixelFormat == kCVPixelFormatType_32BGRA ? 0xFF00_0000 : 0x0000_00FF
-      let pixels = base.assumingMemoryBound(to: UInt32.self)
+      // pixel format が 32bit の BGRA / ARGB なので、base は UInt32 として扱える。
+      let pixels = unsafe base.assumingMemoryBound(to: UInt32.self)
       let pixelsPerRow = stride / MemoryLayout<UInt32>.size
       for row in 0..<height {
         for column in 0..<pixelsPerRow {
-          pixels[row * pixelsPerRow + column] = value
+          // row / column は stride と height から計算した範囲内に収まる。
+          unsafe pixels[row * pixelsPerRow + column] = value
         }
       }
       return true
@@ -182,11 +190,14 @@ enum CameraVideoPixelBuffer {
     let tempBufferSize = source.bufferSizeForCroppingAndScaling(
       toWidth: width, height: height)
     if tempBufferSize > 0 {
+      // `bufferSizeForCroppingAndScaling` が返したサイズは `cropAndScale` が必要とする
+      // 一時バッファのサイズ。確保したバッファは defer で解放し、呼び出し中だけ渡す。
       let tempBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: Int(tempBufferSize))
-      defer { tempBuffer.deallocate() }
-      return source.cropAndScale(to: destination, withTempBuffer: tempBuffer)
+      defer { unsafe tempBuffer.deallocate() }
+      return unsafe source.cropAndScale(to: destination, withTempBuffer: tempBuffer)
     }
-    return source.cropAndScale(to: destination, withTempBuffer: nil)
+    // `withTempBuffer` の引数型が unsafe な ポインタ を含むため、nil を渡す場合も unsafe が必要。
+    return unsafe source.cropAndScale(to: destination, withTempBuffer: nil)
   }
 
   /// 拡大縮小した映像を出力バッファの指定位置へコピーします。
@@ -220,15 +231,19 @@ enum CameraVideoPixelBuffer {
     switch pixelFormat {
     case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
       kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+      // source / destination はどちらも CVPixelBufferLockBaseAddress でロックしている。
+      // 各 plane の ポインタ と stride / height は同じバッファから取得している。
       guard
-        let sourceY = CVPixelBufferGetBaseAddressOfPlane(source, 0),
-        let sourceUV = CVPixelBufferGetBaseAddressOfPlane(source, 1),
-        let destinationY = CVPixelBufferGetBaseAddressOfPlane(destination, 0),
-        let destinationUV = CVPixelBufferGetBaseAddressOfPlane(destination, 1)
+        let sourceY = unsafe CVPixelBufferGetBaseAddressOfPlane(source, 0),
+        let sourceUV = unsafe CVPixelBufferGetBaseAddressOfPlane(source, 1),
+        let destinationY = unsafe CVPixelBufferGetBaseAddressOfPlane(destination, 0),
+        let destinationUV = unsafe CVPixelBufferGetBaseAddressOfPlane(destination, 1)
       else {
         return false
       }
-      copyRows(
+      // source と destination はロック済みで、byteCount / rowCount は fitWidth / fitHeight と
+      // offset から計算している。copyRows は各行の byteCount の範囲だけをコピーする。
+      unsafe copyRows(
         RowCopy(
           source: sourceY,
           sourceStride: CVPixelBufferGetBytesPerRowOfPlane(source, 0),
@@ -238,7 +253,9 @@ enum CameraVideoPixelBuffer {
           rowCount: height,
           x: offsetX,
           y: offsetY))
-      copyRows(
+      // UV plane も同じくロック済みバッファから取得した ポインタ で、byteCount / rowCount は
+      // UV plane の幅と高さから計算している。
+      unsafe copyRows(
         RowCopy(
           source: sourceUV,
           sourceStride: CVPixelBufferGetBytesPerRowOfPlane(source, 1),
@@ -250,13 +267,16 @@ enum CameraVideoPixelBuffer {
           y: offsetY / 2))
     case kCVPixelFormatType_32BGRA, kCVPixelFormatType_32ARGB:
       // BGRA / ARGB は 4 バイト / ピクセルのままコピーする。
+      // source / destination はどちらも CVPixelBufferLockBaseAddress でロックしている。
       guard
-        let sourceBase = CVPixelBufferGetBaseAddress(source),
-        let destinationBase = CVPixelBufferGetBaseAddress(destination)
+        let sourceBase = unsafe CVPixelBufferGetBaseAddress(source),
+        let destinationBase = unsafe CVPixelBufferGetBaseAddress(destination)
       else {
         return false
       }
-      copyRows(
+      // BGRA / ARGB の ポインタ はロック済みバッファから取得しており、byteCount / rowCount は
+      // fitWidth / fitHeight から計算している。
+      unsafe copyRows(
         RowCopy(
           source: sourceBase,
           sourceStride: CVPixelBufferGetBytesPerRow(source),
@@ -273,6 +293,11 @@ enum CameraVideoPixelBuffer {
   }
 
   /// 行ごとにコピーする範囲です。
+  ///
+  /// `source` / `destination` は `CVPixelBufferLockBaseAddress` でロックしたバッファの ポインタ で、
+  /// 呼び出し側が lock 期間中だけこの型を利用します。ポインタの寿命と範囲は型では検証できない
+  /// ため `@unsafe` とします。
+  @unsafe
   private struct RowCopy {
     /// コピー元の先頭
     let source: UnsafeMutableRawPointer
@@ -304,14 +329,27 @@ enum CameraVideoPixelBuffer {
   /// 呼び出し側が lock したバッファのポインタを渡す前提です。`byteCount` または
   /// `rowCount` が 0 以下の場合は何もしません。
   private static func copyRows(_ copy: RowCopy) {
-    guard copy.byteCount > 0, copy.rowCount > 0 else {
+    // RowCopy は @unsafe な型で、フィールドの読み出しにも unsafe が必要。ここで値を
+    // 取り出し、以降はローカルの値だけを使う。
+    let byteCount = unsafe copy.byteCount
+    let rowCount = unsafe copy.rowCount
+    guard byteCount > 0, rowCount > 0 else {
       return
     }
-    for row in 0..<copy.rowCount {
-      memcpy(
-        copy.destination + (copy.y + row) * copy.destinationStride + copy.x,
-        copy.source + row * copy.sourceStride,
-        copy.byteCount)
+    // copy.destination / copy.source は呼び出し側がロックしたバッファ内の ポインタ で、
+    // byteCount / rowCount はバッファの範囲内に収まるよう計算している。lock 期間内に
+    // 呼ばれるため、memcpy の引数は有効である。
+    let source = unsafe copy.source
+    let sourceStride = unsafe copy.sourceStride
+    let destination = unsafe copy.destination
+    let destinationStride = unsafe copy.destinationStride
+    let x = unsafe copy.x
+    let y = unsafe copy.y
+    for row in 0..<rowCount {
+      unsafe memcpy(
+        destination + (y + row) * destinationStride + x,
+        source + row * sourceStride,
+        byteCount)
     }
   }
 }
@@ -374,7 +412,9 @@ private final class CameraPixelBufferPoolTable: @unchecked Sendable {
     }
     // CoreVideo の pool は可変オブジェクトのため、buffer の生成も lock 内で行う。
     var buffer: CVPixelBuffer?
-    let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
+    // CVPixelBufferPoolCreatePixelBuffer は &buffer に作成した pixel buffer を書き込む。
+    // buffer はこの関数のローカル変数で、呼び出し中は ポインタ が有効。成功時だけ後続で使う。
+    let status = unsafe CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer)
     guard status == kCVReturnSuccess else {
       return nil
     }
@@ -407,7 +447,9 @@ private final class CameraPixelBufferPoolTable: @unchecked Sendable {
       kCVPixelBufferPoolMinimumBufferCountKey as String: minimumBufferCount
     ]
     var pool: CVPixelBufferPool?
-    let status = CVPixelBufferPoolCreate(
+    // CVPixelBufferPoolCreate は &pool に作成した pool を書き込む。pool はこの関数の
+    // ローカル変数で、呼び出し中は ポインタ が有効。成功時だけ後続で使う。
+    let status = unsafe CVPixelBufferPoolCreate(
       kCFAllocatorDefault,
       poolAttributes as CFDictionary,
       pixelBufferAttributes as CFDictionary,

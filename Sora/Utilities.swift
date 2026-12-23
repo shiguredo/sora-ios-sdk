@@ -52,13 +52,7 @@ public enum Utilities {
         // 呼び出しは区間の外で行い、加算はその呼び出しの後の別区間で行う。handler の中で
         // stop() が呼ばれて経過秒数が 0 に戻された場合の結果は変更前と同じになる。
         let seconds = storage.elapsedSeconds()
-        let text = String(
-          format: "%02d:%02d:%02d",
-          arguments: [
-            seconds / (60 * 60),
-            seconds / 60,
-            seconds % 60,
-          ])
+        let text = StopwatchTimeFormatter.format(seconds)
         storage.handler(text)
         storage.increment()
       }
@@ -79,6 +73,28 @@ public enum Utilities {
       timer?.invalidate()
       storage.reset()
     }
+  }
+}
+
+/// `Utilities.Stopwatch` の経過時間を `%02d:%02d:%02d` と同じ形式で整形します。
+///
+/// `String(format:arguments:)` は unsafe な initializer のため、同じ出力を整数演算と
+/// ゼロ埋めで作ります。分は 60 で割った余りではなく、経過秒数を 60 で割った値を使います
+/// (変更前の実装と同じ出力を保つため)。
+enum StopwatchTimeFormatter {
+  static func format(_ seconds: Int) -> String {
+    let hours = seconds / (60 * 60)
+    let minutes = seconds / 60
+    let remainingSeconds = seconds % 60
+    return "\(padTwoDigits(hours)):\(padTwoDigits(minutes)):\(padTwoDigits(remainingSeconds))"
+  }
+
+  /// 2 桁に満たない非負の整数を先頭 0 付きの文字列にします。
+  private static func padTwoDigits(_ value: Int) -> String {
+    if value >= 0 && value < 10 {
+      return "0\(value)"
+    }
+    return "\(value)"
   }
 }
 

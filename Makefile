@@ -15,6 +15,8 @@ fmt:
 
 # build
 # SDK は XCODE_SDK (既定 iphoneos26.5)。Xcode を指定する場合は DEVELOPER_DIR を渡す (build は XCODE を参照しない)
+# OTHER_SWIFT_FLAGS を xcodebuild に渡すと Package.swift の .strictMemorySafety() が
+# 上書きされるため、strict memory safety mode の指定をここでも明示する
 build:
 	xcodebuild \
 		-scheme 'Sora' \
@@ -27,7 +29,7 @@ build:
 		CODE_SIGN_IDENTITY= \
 		PROVISIONING_PROFILE= \
 		SWIFT_VERSION=6 \
-		OTHER_SWIFT_FLAGS='-warnings-as-errors -Wwarning DeprecatedDeclaration'
+		OTHER_SWIFT_FLAGS='-warnings-as-errors -Wwarning DeprecatedDeclaration -strict-memory-safety'
 
 # swift-format lint
 fmt-lint:

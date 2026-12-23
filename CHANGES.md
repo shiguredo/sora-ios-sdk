@@ -101,6 +101,12 @@
   - `E2ETestBase.disconnectAndVerify` で `.ok(code: 1000, reason: "NO-ERROR")` の reason と、切断後の `MediaChannel.state == .disconnected` も確認する
   - async テスト用の同等ヘルパーも同じ検証にそろえる
   - @t-miya
+- [UPDATE] `Sora` target で strict memory safety mode を有効にする
+  - `Package.swift` の `Sora` target に `.strictMemorySafety()` を追加する
+  - `Makefile` と `.github/workflows/build.yml` の `OTHER_SWIFT_FLAGS` に `-strict-memory-safety` を追加し、xcodebuild の `OTHER_SWIFT_FLAGS` による上書きで strict memory safety mode が無効にならないようにする
+  - 52 件の strict memory safety 診断を解消する。unsafe な操作を `unsafe` 式や `@unsafe` で明示し、`String(format:)` などは安全な実装へ置き換える
+  - 公開 API と SDK の実行時挙動は変更しない
+  - @t-miya
 
 ## 2026.5.1
 

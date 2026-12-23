@@ -209,7 +209,10 @@ final class SignalingStateOwner: @unchecked Sendable {
     queue.name = "jp.shiguredo.sora-ios-sdk.websocket-delegate"
     queue.maxConcurrentOperationCount = 1
     queue.qualityOfService = .userInteractive
-    queue.underlyingQueue = dispatchQueue
+    // OperationQueue.underlyingQueue は Objective-C の unowned(unsafe) として取り込まれており、
+    // queue 側は dispatchQueue を保持しない。dispatchQueue は self.dispatchQueue が保持し、
+    // queue を使い始める前の init で設定する。
+    unsafe queue.underlyingQueue = dispatchQueue
     self.queue = queue
   }
 

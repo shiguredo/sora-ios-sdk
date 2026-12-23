@@ -1110,7 +1110,9 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
         }
 
         var error: NSError?
-        audioTransceiver.setDirection(RTCRtpTransceiverDirection.sendOnly, error: &error)
+        // WebRTC の setDirection(_:error:) は error に NSError を書き込むため、ローカル変数
+        // error の ポインタ を渡す。呼び出し中は ポインタ が有効で、直後に error を確認する。
+        unsafe audioTransceiver.setDirection(RTCRtpTransceiverDirection.sendOnly, error: &error)
         guard error == nil else {
           disconnect(
             error: SoraError.peerChannelError(
@@ -1138,7 +1140,9 @@ class PeerChannel: NSObject, RTCPeerConnectionDelegate {
         }
 
         var error: NSError?
-        videoTransceiver.setDirection(RTCRtpTransceiverDirection.sendOnly, error: &error)
+        // WebRTC の setDirection(_:error:) は error に NSError を書き込むため、ローカル変数
+        // error の ポインタ を渡す。呼び出し中は ポインタ が有効で、直後に error を確認する。
+        unsafe videoTransceiver.setDirection(RTCRtpTransceiverDirection.sendOnly, error: &error)
         guard error == nil else {
           disconnect(
             error: SoraError.peerChannelError(

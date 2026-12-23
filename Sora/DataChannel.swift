@@ -19,13 +19,17 @@ private enum ZLibUtil {
     // https://sora-doc.shiguredo.jp/DATA_CHANNEL_SIGNALING#48cff8
     // https://www.rfc-editor.org/rfc/rfc8260.html
     let bufferSize = 262_144
+    // compression_encode_buffer に渡す出力バッファ。最大 bufferSize バイトまで書き込む。
+    // 関数内で確保と解放を対にし、defer で確実に解放する。
     let destinationBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
     defer {
-      destinationBuffer.deallocate()
+      unsafe destinationBuffer.deallocate()
     }
 
     var sourceBuffer = [UInt8](input)
-    let size = compression_encode_buffer(
+    // sourceBuffer は呼び出しの間だけ参照され、compression_encode_buffer は
+    // sourceBuffer.count バイトを読み取る。destinationBuffer は bufferSize バイトの範囲へ書き込む。
+    let size = unsafe compression_encode_buffer(
       destinationBuffer, bufferSize,
       &sourceBuffer, sourceBuffer.count,
       nil,
@@ -36,13 +40,16 @@ private enum ZLibUtil {
 
     var zipped = Data(capacity: size + 6)  // ヘッダー: 2バイト, チェックサム: 4バイト
     zipped.append(contentsOf: [0x78, 0x5E])  // ヘッダーを追加
-    zipped.append(destinationBuffer, count: size)
+    // compression_encode_buffer が返した size バイトだけを destinationBuffer から読む。
+    unsafe zipped.append(destinationBuffer, count: size)
 
-    let checksum = input.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> UInt32 in
+    // Data の withUnsafeBytes が渡すポインタは closure の間だけ有効。input は空でないため
+    // baseAddress は非 nil で、input.count バイトの範囲を adler32 に渡す。
+    let checksum = unsafe input.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> UInt32 in
       // 空でない Data の withUnsafeBytes 内では baseAddress は非 nil
       // swiftlint:disable:next force_unwrapping
-      let bytef = p.baseAddress!.assumingMemoryBound(to: Bytef.self)
-      return UInt32(adler32(1, bytef, UInt32(input.count)))
+      let bytef = unsafe p.baseAddress!.assumingMemoryBound(to: Bytef.self)
+      return UInt32(unsafe adler32(1, bytef, UInt32(input.count)))
     }
 
     zipped.append(UInt8(checksum >> 24 & 0xFF))
@@ -60,6 +67,9 @@ private enum ZLibUtil {
 
     // TODO: zip と同様に、stream を利用して解凍する API、もしくは NSData の decompressed(using:) を使用することを検討する
     let bufferSize = 262_144
+    // 出力バッファを確保する。解凍結果が bufferSize を超えると compression_decode_buffer は
+    // 0 を返し、その場合は明示的に解放する。成功時は Data(bytesNoCopy:deallocator:) に
+    // 所有権を移す。
     let destinationBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
 
     var sourceBuffer = [UInt8](input)
@@ -71,7 +81,9 @@ private enum ZLibUtil {
     let checksum = Data(sourceBuffer.suffix(4))
     sourceBuffer.removeLast(4)
 
-    let size = compression_decode_buffer(
+    // sourceBuffer は呼び出しの間だけ有効。destinationBuffer は bufferSize バイトの範囲内へ
+    // 書き込み、戻り値の size を確認してから Data を作る。
+    let size = unsafe compression_decode_buffer(
       destinationBuffer, bufferSize,
       &sourceBuffer, sourceBuffer.count,
       nil,
@@ -80,18 +92,28 @@ private enum ZLibUtil {
     if size == 0 {
       // 正常系では Data(bytesNoCopy:deallocator:.free) で所有権を移譲するが、
       // このパスでは Data を生成しないため明示的に解放する
-      destinationBuffer.deallocate()
+      unsafe destinationBuffer.deallocate()
       return nil
     }
 
-    let data = Data(bytesNoCopy: destinationBuffer, count: size, deallocator: .free)
+    // 成功時は destinationBuffer の所有権を Data に移し、Data の deallocator (.free) が解放する。
+    // 以降この関数では destinationBuffer を解放しない。
+    let data = unsafe Data(bytesNoCopy: destinationBuffer, count: size, deallocator: .free)
 
-    let calculatedChecksum = data.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> Data in
+    // Data の withUnsafeBytes が渡すポインタは closure の間だけ有効。data は空でないため
+    // baseAddress は非 nil で、data.count バイトの範囲を adler32 に渡す。
+    let calculatedChecksum = unsafe data.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> Data in
       // 非空 Data の withUnsafeBytes 内では baseAddress は非 nil
       // swiftlint:disable:next force_unwrapping
-      let bytef = p.baseAddress!.assumingMemoryBound(to: Bytef.self)
-      var result = UInt32(adler32(1, bytef, UInt32(data.count))).bigEndian
-      return Data(bytes: &result, count: MemoryLayout<UInt32>.size)
+      let bytef = unsafe p.baseAddress!.assumingMemoryBound(to: Bytef.self)
+      // zip 側と同じ形式で、チェックサムを 4 バイトの big-endian として Data にコピーする。
+      let checksum = UInt32(unsafe adler32(1, bytef, UInt32(data.count)))
+      return Data([
+        UInt8((checksum >> 24) & 0xFF),
+        UInt8((checksum >> 16) & 0xFF),
+        UInt8((checksum >> 8) & 0xFF),
+        UInt8(checksum & 0xFF),
+      ])
     }
 
     // checksum の検証が成功したら data を返す

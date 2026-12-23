@@ -165,9 +165,9 @@ final class StreamFrameOwner: @unchecked Sendable {
   ///
   /// `RTCVideoSource.capturer(_:didCapture:)` の第 1 引数の扱いはヘッダに契約がありません。
   /// SDK は `capturer` を `VideoFilter` の入力と `RTCVideoSource` への引数にだけ使い、
-  /// `RTCVideoCapturer` の `delegate` を読まないため、`nil` の場合の固定 instance として
-  /// このダミーを共有します。
-  private nonisolated(unsafe) static let dummyCapturer = RTCVideoCapturer()
+  /// `RTCVideoCapturer` の `delegate` を読まないため、所有者ごとに固定 instance を 1 つ保持します。
+  /// owner queue 上でだけ参照します。
+  private let dummyCapturer = RTCVideoCapturer()
 
   // MARK: - 映像フィルター
 
@@ -296,7 +296,7 @@ final class StreamFrameOwner: @unchecked Sendable {
     switch filteredFrame {
     case .native(let capturer, let nativeFrame):
       payload.videoSource.capturer(
-        capturer ?? Self.dummyCapturer, didCapture: nativeFrame)
+        capturer ?? dummyCapturer, didCapture: nativeFrame)
     }
   }
 

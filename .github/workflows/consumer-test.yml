@@ -63,9 +63,15 @@ jobs:
         set -o pipefail && \
           make consumer-build SCHEME=ConsumerLegacy XCODE=${{ matrix.xcode }} XCODE_SDK=${{ matrix.sdk }} \
             2>&1 | tee consumer-legacy.log
-    # target の設定 (既定隔離 / warnings-as-errors / 非推奨の降格) が compiler まで届いていることを、
-    # 実際の build ログに現れる flag で確認する。設定が無言で消えると gate が弱くなるため。
-    # 言語モードは target ごとに決まるため、この検査ではなく次の Check Language Mode で見る
+    # target の設定 (既定隔離 / warnings-as-errors / strict memory safety / 非推奨の降格) が
+    # compiler まで届いていることを、実際の build ログに現れる flag で確認する。設定が無言で
+    # 消えると gate が弱くなるため。言語モードは target ごとに決まるため、この検査ではなく
+    # 次の Check Language Mode で見る
+    # Xcode 26.6 の consumer build では、Sora は consumer package の依存 target として
+    # -suppress-warnings 付きで compile されるため、
+    # この consumer build では strict memory safety の診断の有無を判定しない。診断の gate は
+    # ルートの build.yml に置き、ここでは Sora の compile に -strict-memory-safety が伝播した
+    # ことだけを確認する。
     - name: Check Compiler Settings
       run: |
         for log in consumer-swift5.log consumer-core.log consumer-ui.log consumer-legacy.log; do
@@ -86,6 +92,10 @@ jobs:
         fi
         if ! grep -Fq -- '-Wwarning DeprecatedDeclaration' consumer-legacy.log; then
           echo "Error: '-Wwarning DeprecatedDeclaration' is missing in consumer-legacy.log."
+          exit 1
+        fi
+        if ! grep -F -- 'builtin-Swift' consumer-swift5.log | grep -F -- '-module-name Sora ' | grep -Fq -- '-strict-memory-safety'; then
+          echo "Error: '-strict-memory-safety' is missing for the Sora target in consumer-swift5.log."
           exit 1
         fi
     # consumer の言語モードは consumer 側の target 設定で決まり、SDK の manifest とは独立である。
