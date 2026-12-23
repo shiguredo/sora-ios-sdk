@@ -95,9 +95,9 @@ enum ZLibUtil {
       COMPRESSION_ZLIB)
 
     // size == 0 は展開結果が空の場合や不正な圧縮データを表す。展開結果が bufferSize を
-    // 超える場合は、ちょうどバッファに収まった場合とバッファ不足で切り詰めた場合の
-    // どちらでも size > bufferSize になるため、どちらも成功として扱わず、
-    // バッファを解放して失敗を返す。
+    // 超える場合は、bufferSize + 1 バイトの確保バッファにちょうど収まる場合と、
+    // バッファ不足で切り詰めた場合のどちらでも size > bufferSize になるため、
+    // どちらも成功として扱わず、バッファを解放して失敗を返す。
     // size == bufferSize は正当な最大長の展開結果として成功のまま扱う。
     guard size > 0, size <= bufferSize else {
       unsafe destinationBuffer.deallocate()
@@ -106,11 +106,13 @@ enum ZLibUtil {
 
     // 成功時は destinationBuffer の所有権を Data に移す。allocate で確保したメモリは
     // deallocate で解放する契約のため、Data の deallocator でも同じ方法で解放する。
-    // チェックサム不一致で nil を返す場合も Data の解放時にバッファが解放される。
+    // チェックサム不一致で nil を返す場合も、Data の初期化時または解放時に
+    // 同じ deallocator が 1 回だけバッファを解放する。
     let data = unsafe Data(
       bytesNoCopy: destinationBuffer,
       count: size,
       deallocator: .custom { pointer, _ in
+        // destinationBuffer は UInt8 のポインタとして確保したため、その型に戻して解放する。
         unsafe pointer.assumingMemoryBound(to: UInt8.self).deallocate()
       })
 
@@ -246,7 +248,9 @@ class BasicDataChannelDelegate: NSObject, RTCDataChannelDelegate {
     }
 
     guard let data = dc.compress ? ZLibUtil.unzip(buffer.data) : buffer.data else {
-      Logger.error(type: .dataChannel, message: "failed to decompress data channel message")
+      Logger.error(
+        type: .dataChannel,
+        message: "failed to decompress data channel message: label => \(dataChannel.label)")
       return
     }
 

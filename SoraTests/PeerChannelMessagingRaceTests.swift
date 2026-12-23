@@ -6,8 +6,10 @@ import XCTest
 
 // 送信経路 (`MediaChannel.sendMessage`) と RPC 経路 (`MediaChannel.performRPC`) が参照する
 // `PeerChannel` の状態 (登録済みの `DataChannel` の辞書 / `switchedToDataChannel` /
-// `rpcChannel`) と、
-// redirect による無効化を複数スレッドから交差させる concurrency runtime stress test です。
+// `rpcChannel`) と、redirect による無効化を複数スレッドから交差させる concurrency runtime
+// stress test です。
+// あわせて、実 `MediaChannel` / 実 `DataChannel` を使った圧縮メッセージの往復など、
+// 並行性以外の機能テストも含みます。
 //
 // Thread Sanitizer (TSan) はデータ競合を確率的にしか検出しないため、対象の API を
 // 同一 instance に対して複数スレッドから交差させ、その交差を反復します。
@@ -16,8 +18,8 @@ import XCTest
 //
 // redirect の無効化は `PeerChannel.invalidateMessagingAfterRedirect()` を直接呼びます。これは
 // `handleSignalingOverWebSocket` の `.redirect` ケースが呼ぶ実経路です。redirect シグナリングを
-// 受信する逐次経路は `PeerChannelRedirectInvalidationTests` が検証し、本ファイルは同じ排他区間へ
-// 複数スレッドから入る交差だけを検証します。
+// 受信する逐次経路は `PeerChannelRedirectInvalidationTests` が検証し、本ファイルの並行性テストは
+// 同じ排他区間へ複数スレッドから入る交差を検証します。
 //
 // `Logger.shared` はプロセス全体の共有状態のため、このクラスのテストは直列実行を前提とします
 // (`LoggerCallUnderLockTests` と同じ前提)。
@@ -446,12 +448,14 @@ final class PeerChannelMessagingRaceTests: XCTestCase {
     box.markSwitchedToDataChannel()
 
     // 受信側のメッセージ処理を実経路で動かすため、対向の native DataChannel を
-    // compress: true の DataChannel として扱う。受信時の解凍の要否は、ラベルで引く
-    // 登録済みの DataChannel (このテストでは pair.sendSide) の compress で決まる。
+    // DataChannel として扱う。受信時の解凍の要否は、ラベルで引く登録済みの
+    // DataChannel (このテストでは pair.sendSide) の compress で決まるため、
+    // receiver の compress は false にして登録経路の値が使われることを検証する。
     // 受信側の delegate の生存は withExtendedLifetime で受信完了まで保証する。
+    // 受信時の世代照合を通すため、generation は現在の世代に一致させる。
     let receiver = DataChannel(
       dataChannel: pair.incoming,
-      compress: true,
+      compress: false,
       mediaChannel: mediaChannel,
       peerChannel: peerChannel,
       generation: peerChannel.dataChannelGeneration)
@@ -473,6 +477,68 @@ final class PeerChannelMessagingRaceTests: XCTestCase {
     XCTAssertEqual(message.label, "#spam", "受信したメッセージの label が送信先と一致すること")
     XCTAssertEqual(
       message.data, payload, "受信側で解凍されたメッセージが送信したデータと一致すること")
+  }
+
+  /// 圧縮を有効にした DataChannel で壊れた圧縮データを受信した場合に、エラーログを出力し、
+  /// メッセージをハンドラへ配送しないことを確認します。
+  ///
+  /// 送信側の native DataChannel から、`ZLibUtil.unzip` が失敗する圧縮データを直接送ります。
+  /// 受信は対向の native DataChannel に登録した `BasicDataChannelDelegate` の実経路を通します。
+  func testCompressedDataChannelReceiveFailureIsNotDelivered() throws {
+    let mediaChannel = try makeTestMediaChannel()
+    self.mediaChannel = mediaChannel
+    let peerChannel = mediaChannel.peerChannel
+    let pair = try makeOpenDataChannelPair(
+      mediaChannel: mediaChannel, label: "#spam", compress: true)
+    let box = MessagingRaceBox(mediaChannel: mediaChannel, dataChannel: pair.sendSide)
+    box.register()
+
+    // 受信側の delegate の compress ではなく、登録済み DataChannel の compress で
+    // 解凍の要否が決まることを検証するため、receiver の compress は false にする。
+    // 受信時の世代照合を通すため、generation は現在の世代に一致させる。
+    let receiver = DataChannel(
+      dataChannel: pair.incoming,
+      compress: false,
+      mediaChannel: mediaChannel,
+      peerChannel: peerChannel,
+      generation: peerChannel.dataChannelGeneration)
+
+    // 解凍できた場合に配送されることを観測するハンドラ。呼ばれてはならない。
+    let delivery = expectation(description: "壊れた圧縮データがハンドラへ配送されないこと")
+    delivery.isInverted = true
+    mediaChannel.handlers.onDataChannelMessage = { _, _, _ in
+      delivery.fulfill()
+    }
+
+    // 解凍失敗のエラーログを観測する。
+    let expectedLogMessage = "failed to decompress data channel message: label => #spam"
+    let decompressionFailed = expectation(description: "解凍失敗のエラーログが出力されること")
+    let loggerCapture = LoggerCapture(onMessage: { message in
+      if message == expectedLogMessage {
+        decompressionFailed.fulfill()
+      }
+    })
+
+    // ヘッダー 2 バイトと壊れた圧縮データ、チェックサム 4 バイトからなる入力。
+    let invalidCompressed = Data([0x78, 0x5E, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00])
+    withExtendedLifetime(receiver) {
+      XCTAssertTrue(
+        pair.outgoing.sendData(RTCDataBuffer(data: invalidCompressed, isBinary: true)),
+        "壊れた圧縮データを送信できること")
+      wait(for: [decompressionFailed], timeout: 10)
+      wait(for: [delivery], timeout: 1)
+    }
+    let failureLog = try XCTUnwrap(
+      loggerCapture.logs.first(where: { $0.message == expectedLogMessage }),
+      "解凍失敗のエラーログが記録されていること")
+    guard case .error = failureLog.level else {
+      XCTFail("解凍失敗のログレベルが error であること: \(failureLog.level)")
+      return
+    }
+    guard case .dataChannel = failureLog.type else {
+      XCTFail("解凍失敗のログ種別が dataChannel であること: \(failureLog.type)")
+      return
+    }
   }
 
   /// `didOpen` が `onOpenDataChannel` を通知する前に DataChannel の登録と `rpcChannel` の
