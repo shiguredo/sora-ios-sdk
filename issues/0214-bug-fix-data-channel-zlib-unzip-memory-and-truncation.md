@@ -1,7 +1,7 @@
 # DataChannel の zlib 解凍経路でメモリ解放の契約違反と切り詰めの見逃しを修正する
 
 - Created: 2026-12-22
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-23
 - Branch: feature/fix-data-channel-zlib-unzip-memory-and-truncation
 - Polished: 2026-12-23
 
@@ -46,3 +46,25 @@
 - `0003`: `ZLibUtil.unzip` の入力長チェックと `size == 0` 経路のリークを修正した既存 issue。本 issue は残っている解放契約と切り詰め検出を扱う。
 - `0211`: strict memory safety mode 導入前の調査。DataChannel の unsafe 使用を確認している。
 - `0212`: strict memory safety mode 導入。本問題は差分レビューで確認した。
+
+## 解決方法
+
+### 1. メモリ解放契約の統一
+
+`ZLibUtil.unzip` の成功経路で、`UnsafeMutablePointer.allocate(capacity:)` により確保した `destinationBuffer` を `Data(bytesNoCopy:count:deallocator:)` の `.custom` deallocator に渡し、`UInt8` 型のポインタへ戻して `deallocate()` するように変更した。失敗経路 (`size == 0` や最大長超過) は `guard` の中で `deallocate()` してから `nil` を返すようにした。`.free` は使用していない。チェックサム不一致で `nil` を返す場合も、生成した `Data` の解放時に同じ deallocator がバッファを解放する。
+
+### 2. 出力バッファ超過 (切り詰め) の検出
+
+decode 用バッファを `bufferSize + 1` バイト確保し、`compression_decode_buffer` の戻り値が `size > bufferSize` の場合は切り詰めたデータを成功として返さず `nil` を返すように変更した。`size == bufferSize` は正当な最大長として成功のまま扱う。`compression_decode_buffer` が出力バッファ不足時に先頭 `dst_size` バイトを書いて `dst_size` を返す仕様に合わせてコメントを修正した。`bufferSize` は `ZLibUtil` の internal な static 定数として zip / unzip / テストで共有した。
+
+### 3. テスト追加
+
+- `SoraTests/DataChannelCompressionTests.swift` を新規作成し、`ZLibUtil.unzip` の通常往復、`bufferSize` ちょうどの成功、`bufferSize` 超過 (切り詰めたデータの Adler-32 が保存チェックサムと一致する場合を含む)、`bufferSize + 1` ちょうどの境界、チェックサム不一致、不正な圧縮データ、7 バイト未満の入力の失敗を検証するテストを追加した。
+- `SoraTests/PeerChannelMessagingRaceTests.swift` に `testSendMessageCompressedRoundTrip` を追加し、`compress: true` の DataChannel で `MediaChannel.sendMessage` から送信したデータが対向で解凍されて届く成功往復を検証するようにした。
+- `ZLibUtil` を internal にしてテストから直接呼び出せるようにした。公開 API は変更していない。
+
+### 4. 検証
+
+- `xcodebuild build-for-testing -scheme Sora-Package` が成功し、シミュレータで `SoraTests` 全体 718 件 (skip 43) が失敗 0 件で成功した。
+- `swift format lint --strict` と `swiftlint lint --strict` が違反 0 件で成功した。
+- ローカル環境では入れ子 sandbox の制約により `_SwiftifyImport` マクロを読み込めず、warnings-as-errors 付きの device build は実行できなかった。warnings-as-errors なしの device build と strict memory safety 付きの test build は成功している。
