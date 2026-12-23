@@ -429,6 +429,52 @@ final class PeerChannelMessagingRaceTests: XCTestCase {
       recorder.count, 0, "圧縮に失敗した送信が対向の DataChannel へ届かないこと")
   }
 
+  /// 圧縮を有効にした DataChannel へ送信したメッセージが、受信側で解凍されて届くことを
+  /// 確認します。
+  ///
+  /// 送信は `MediaChannel.sendMessage` の実経路を通し、受信は対向の native DataChannel に
+  /// 登録した `BasicDataChannelDelegate` の実経路を通します。圧縮した送信と解凍した受信の
+  /// 成功経路を、実物の DataChannel 間で確認します。
+  func testSendMessageCompressedRoundTrip() throws {
+    let mediaChannel = try makeTestMediaChannel()
+    self.mediaChannel = mediaChannel
+    let peerChannel = mediaChannel.peerChannel
+    let pair = try makeOpenDataChannelPair(
+      mediaChannel: mediaChannel, label: "#spam", compress: true)
+    let box = MessagingRaceBox(mediaChannel: mediaChannel, dataChannel: pair.sendSide)
+    box.register()
+    box.markSwitchedToDataChannel()
+
+    // 受信側のメッセージ処理を実経路で動かすため、対向の native DataChannel を
+    // compress: true の DataChannel として扱う。受信時の解凍の要否は、ラベルで引く
+    // 登録済みの DataChannel (このテストでは pair.sendSide) の compress で決まる。
+    // 受信側の delegate の生存は withExtendedLifetime で受信完了まで保証する。
+    let receiver = DataChannel(
+      dataChannel: pair.incoming,
+      compress: true,
+      mediaChannel: mediaChannel,
+      peerChannel: peerChannel,
+      generation: peerChannel.dataChannelGeneration)
+
+    let received = expectation(description: "圧縮したメッセージが解凍されて受信側に届くこと")
+    let receivedMessage = MessagingRaceLockedValue<(label: String, data: Data)>()
+    mediaChannel.handlers.onDataChannelMessage = { _, label, data in
+      receivedMessage.set((label: label, data: data))
+      received.fulfill()
+    }
+
+    let payload = Data("compressed message".utf8)
+    withExtendedLifetime(receiver) {
+      XCTAssertNil(
+        box.sendMessage(payload), "圧縮を有効にした DataChannel への送信が成功すること")
+      wait(for: [received], timeout: 10)
+    }
+    let message = try XCTUnwrap(receivedMessage.get(), "受信側でメッセージを観測できること")
+    XCTAssertEqual(message.label, "#spam", "受信したメッセージの label が送信先と一致すること")
+    XCTAssertEqual(
+      message.data, payload, "受信側で解凍されたメッセージが送信したデータと一致すること")
+  }
+
   /// `didOpen` が `onOpenDataChannel` を通知する前に DataChannel の登録と `rpcChannel` の
   /// 設定を終えていることを確認します。
   ///
