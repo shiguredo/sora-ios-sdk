@@ -1,0 +1,47 @@
+# DataChannel の zlib 解凍経路でメモリ解放の契約違反と切り詰めの見逃しを修正する
+
+- Created: 2026-12-22
+- Completed: {YYYY-MM-DD}
+- Branch: feature/fix-data-channel-zlib-unzip-memory-and-truncation
+- Polished: {YYYY-MM-DD}
+
+## 目的
+
+`Sora/DataChannel.swift` の `ZLibUtil.unzip` で、成功経路のメモリ解放が `UnsafeMutablePointer.allocate(capacity:)` の契約に反しており、展開結果が出力バッファを超えたときの切り詰めも正しく検出していない。圧縮を有効にした DataChannel の受信経路で未定義動作を避け、切り詰めたデータを成功として扱わないようにする。
+
+## 現状
+
+- `ZLibUtil.unzip` は `destinationBuffer` を `UnsafeMutablePointer<UInt8>.allocate(capacity:)` で確保しているが、成功経路では `Data(bytesNoCopy:count:deallocator: .free)` に渡して解放している。Swift の `allocate` で確保したメモリは `deallocate()` で解放する契約であり、`.free` はプログラミングエラーで未定義動作になり得る ([UnsafeMutablePointer.allocate(capacity:)](<https://docs.swift.org/main/documentation/swift/unsafemutablepointer/allocate(capacity:)/>))。`zip` は `defer` で `deallocate()` しており、`unzip` の `size == 0` 経路も `deallocate()` を使っているため、成功経路だけが契約から外れている。
+- `compression_decode_buffer` は、出力バッファが不足した場合に先頭 `dst_size` バイトを書いて `dst_size` を返す ([compression_decode_buffer](<https://developer.apple.com/documentation/compression/compression_decode_buffer(_:_:_:_:_:_:)>)）。現在の `unzip` は `size == 0` のみを失敗とみなすため、`bufferSize` を超える結果が `size == bufferSize` として成功扱いになる。その後の Adler-32 比較で通常は不一致になるが、一致した場合は切り詰めたデータを返す。直前のコメント「超えると 0 を返す」も Apple の仕様と異なる。
+- 圧縮を有効にした DataChannel の正常系は単体テストと E2E で未カバーであり、既存の圧縮テストは空の `Data` を送ったときの失敗経路だけである。`compress: true` の成功往復と、出力バッファを超える展開結果のテストがない。
+- 0212 の差分レビューで確認した既存の問題であり、0212 の strict memory safety 対応で `unsafe` とコメントが追加された箇所である。0003 では zlib の入力長チェックと `size == 0` 経路のリークを修正しているが、解放契約と切り詰め検出は残っている。
+
+## 再現手順
+
+- 解放契約: `compress: true` の DataChannel を開き、圧縮に成功するメッセージを送受信する。`ZLibUtil.unzip` の成功経路で `UnsafeMutablePointer.allocate` のメモリが `.free` に渡る。実行時にクラッシュするかどうかは環境依存で、API 契約上は未定義動作である。
+- 切り詰め: `ZLibUtil.unzip` に、展開結果が `bufferSize` を超える圧縮データを渡す。`compression_decode_buffer` は `dst_size` を返し、現在のコードは `size == bufferSize` を成功として処理する。チェックサムが一致すれば切り詰めたデータが返る。
+
+## 設計方針
+
+- `destinationBuffer` の確保と解放を `allocate` / `deallocate` の組に統一する。成功経路は `Data(bytesNoCopy:count:deallocator:)` の `.custom` deallocator で `deallocate()` するか、`Data(bytes:count:)` でコピーして `defer` で `deallocate()` する。どちらを採用するかは、コピーコストと所有権の分かりやすさで決定する。
+- 解凍結果が `bufferSize` を超えた場合は、切り詰めたデータを成功として返さず失敗とする。最小の変更としては、decode 用バッファを `bufferSize + 1` バイトにして `size > bufferSize` を検出する。`size == bufferSize` は正当な最大長として成功のまま扱う。`compression_stream` への移行は別のリファクタリング issue で扱う。
+- コメントを Apple の仕様に合わせて修正する。切り詰めの判定と、`size == bufferSize` が正当な結果である場合を区別する。
+- `ZLibUtil` は private のため、DataChannel の `compress: true` 往復テストを追加する。境界値 (最大長、超過、空 Data) を単体テストで確認する。直接 `ZLibUtil` をテストする必要がある場合は、その可視性を internal にすることを検討する。モックやスタブは使用しない。
+
+## 完了条件
+
+- `ZLibUtil.unzip` の成功経路で、`destinationBuffer` が `allocate` と `deallocate` の対応する方法で解放され、`.free` を使用していないこと。
+- `bufferSize` を超える展開結果を成功として返さず、失敗として扱うこと。`size == bufferSize` の正当な最大長は成功のまま扱うこと。コメントが Apple の仕様と一致していること。
+- `compress: true` の DataChannel の成功往復、出力バッファを超える入力、既存の失敗経路のテストが追加され、`SoraTests` が成功すること。
+- 公開 API と、範囲内の正常な圧縮データの観測挙動が変わらないこと。
+
+## 変更対象
+
+- `Sora/DataChannel.swift` の `ZLibUtil.unzip`
+- `SoraTests/PeerChannelMessagingRaceTests.swift` または DataChannel の圧縮を検証するテスト
+
+## 関連 issue
+
+- `0003`: `ZLibUtil.unzip` の入力長チェックと `size == 0` 経路のリークを修正した既存 issue。本 issue は残っている解放契約と切り詰め検出を扱う。
+- `0211`: strict memory safety mode 導入前の調査。DataChannel の unsafe 使用を確認している。
+- `0212`: strict memory safety mode 導入。本問題は差分レビューで確認した。
