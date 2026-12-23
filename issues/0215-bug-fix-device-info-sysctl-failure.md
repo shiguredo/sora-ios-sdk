@@ -3,7 +3,7 @@
 - Created: 2026-12-22
 - Completed: {YYYY-MM-DD}
 - Branch: feature/fix-device-info-sysctl-failure
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-23
 
 ## 目的
 
@@ -22,22 +22,22 @@
 
 ## 設計方針
 
-- 1 回目と 2 回目の `sysctlbyname` の戻り値を確認し、成功した場合だけ得られた長さを使用する。`machineNameLen > 0` を確認し、失敗時は空文字を返す。
+- 1 回目と 2 回目の `sysctlbyname` の戻り値が `0` であることを確認し、成功した場合だけ得られた長さを使用する。`machineNameLen > 0` を確認し、失敗時は空文字を返す。
 - 確保した `machineKeyPtr` と `machineNamePtr` は `defer` で確実に `deallocate()` する。エラー時の早期 return でもリークしないようにする。
-- `String(cString:)` は、2 回目の `sysctlbyname` が成功し、NUL 終端された文字列が書き込まれたことを確認した後にだけ呼ぶ。コメントを成功時・失敗時の挙動に合わせて修正する。
-- 失敗経路のテストは、モックやスタブを使わずに実 `sysctlbyname` で検証できる方法を検討する。必要なら sysctl key を引数に取る internal な helper にして、存在しない key で失敗経路を確認する。
+- `String(cString:)` は、2 回目の `sysctlbyname` が成功した後に、`machineNameLen > 0` かつ `machineNameLen <= machineNamePtr.count` であり、`machineNamePtr[machineNameLen - 1] == 0` で NUL 終端されていることを確認してから呼ぶ。コメントを成功時・失敗時の挙動に合わせて修正する。
+- 失敗経路のテストは、モックやスタブを使わずに実 `sysctlbyname` で検証する。`Sora/DeviceInfo.swift` に sysctl key を引数に取る internal な helper を追加し、`currentMachineName()` は `"hw.machine"` を渡す。テストは存在しない key を helper に渡して失敗経路を確認する。
 
 ## 完了条件
 
-- 2 回の `sysctlbyname` の戻り値と `machineNameLen > 0` が確認され、失敗時に未初期化または範囲外のメモリを `String(cString:)` で読まないこと。
+- 2 回の `sysctlbyname` の戻り値が `0` であることと `machineNameLen > 0`、`machineNameLen <= machineNamePtr.count`、`machineNamePtr[machineNameLen - 1] == 0` が確認され、失敗時に未初期化または範囲外のメモリを `String(cString:)` で読まないこと。
 - 失敗時に空文字が返り、成功時の `machineName` の取得結果が変わらないこと。
-- 存在しない sysctl key を使うなどの実 API のテストで、モックやスタブを使わずに失敗経路が確認されていること。
+- sysctl key を引数に取る internal な helper と、存在しない key を渡す実 API のテストで、モックやスタブを使わずに失敗経路が確認されていること。
 - `machineKeyPtr` と `machineNamePtr` がすべての経路で解放されること。
 - 既存の `DeviceInfoTests` が成功すること。
 
 ## 変更対象
 
-- `Sora/DeviceInfo.swift` の `currentMachineName()`
+- `Sora/DeviceInfo.swift` の `currentMachineName()` と sysctl key を引数に取る internal な helper
 - `SoraTests/DeviceInfoTests.swift`
 
 ## 関連 issue
