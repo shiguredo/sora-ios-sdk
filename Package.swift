@@ -28,7 +28,12 @@ let package = Package(
             dependencies: ["WebRTC"],
             path: "Sora",
             exclude: ["Info.plist"],
-            resources: [.process("VideoView.xib"), .process("PrivacyInfo.xcprivacy")]
+            resources: [.process("VideoView.xib"), .process("PrivacyInfo.xcprivacy")],
+            swiftSettings: [
+                // unsafe な操作を明示させ、新たな暗黙の unsafe な操作を防ぐ。
+                // warnings-as-errors の gate は Makefile と CI の build 経路に置く。
+                .strictMemorySafety()
+            ]
         ),
         .testTarget(
             name: "SoraTests",

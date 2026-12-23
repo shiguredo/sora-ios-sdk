@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 
 @testable import Sora
@@ -149,5 +150,32 @@ final class StopwatchTests: XCTestCase {
     XCTAssertEqual(
       notifications, ["00:00:00", "00:00:00"],
       "handler からの run() が再入し、2 回目の同期通知が届くこと")
+  }
+
+  /// 経過時間の整形が変更前の `String(format:)` と同じ出力になることを確認する
+  ///
+  /// `StopwatchTimeFormatter` は `String(format:arguments:)` を unsafe ではない整数演算と
+  /// ゼロ埋めへ置き換えた実装である。変更前と同じ引数で `String(format:)` を組み立て、
+  /// 2 桁ゼロ埋め・60 分を超える分・負の値・大きな値でも出力が一致することを確かめる。
+  /// `Stopwatch` の公開 API からは経過秒数を任意の値にできないため、`@testable import` で
+  /// 内部の整形処理を直接確認する。
+  func testStopwatchTimeFormatterMatchesStringFormat() {
+    let secondsValues = [
+      0, 1, 9, 10, 59, 60, 61, 599, 600, 3_599, 3_600, 3_661, 86_399, 86_400, 359_999, 360_000,
+      -1, -60, -3_600,
+    ]
+    for seconds in secondsValues {
+      let expected = String(
+        format: "%02d:%02d:%02d",
+        arguments: [
+          seconds / (60 * 60),
+          seconds / 60,
+          seconds % 60,
+        ])
+      XCTAssertEqual(
+        StopwatchTimeFormatter.format(seconds),
+        expected,
+        "経過秒数 \(seconds) の整形結果が変更前の String(format:) と同じであること")
+    }
   }
 }

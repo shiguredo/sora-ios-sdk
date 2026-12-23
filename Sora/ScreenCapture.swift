@@ -261,7 +261,10 @@ final class ScreenCaptureController: @unchecked Sendable {
     /// 呼び出し元は `nil` の場合に取得済みの permit を返却してフレームを破棄します。
     init?(_ sampleBuffer: CMSampleBuffer) {
       var copiedBuffer: CMSampleBuffer?
-      let status = CMSampleBufferCreateCopy(
+      // CMSampleBufferCreateCopy は &copiedBuffer に作成した sample buffer を書き込む。
+      // copiedBuffer はこの init のローカル変数で、呼び出し中は ポインタ が有効。成功時だけ
+      // 後続で使う。
+      let status = unsafe CMSampleBufferCreateCopy(
         allocator: kCFAllocatorDefault,
         sampleBuffer: sampleBuffer,
         sampleBufferOut: &copiedBuffer)

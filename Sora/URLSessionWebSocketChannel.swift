@@ -432,7 +432,9 @@ final class URLSessionWebSocketChannel: NSObject, @unchecked Sendable, URLSessio
       return false
     }
     var error: CFError?
-    let result = SecTrustEvaluateWithError(serverTrust, &error)
+    // SecTrustEvaluateWithError は error に CFError を書き込む。error はこの関数の
+    // ローカル変数で、呼び出し中は ポインタ が有効。結果とあわせて直後に確認する。
+    let result = unsafe SecTrustEvaluateWithError(serverTrust, &error)
     if !result, let error {
       let nsError = error as Error as NSError
       Logger.debug(

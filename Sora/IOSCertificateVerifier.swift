@@ -62,7 +62,9 @@ final class IOSCertificateVerifier: NSObject, RTCSSLCertificateVerifier {
     // iOS の Security フレームワークによる証明書チェーン検証を行う。
     let policy = SecPolicyCreateSSL(true, nil)
     var trust: SecTrust?
-    let status = SecTrustCreateWithCertificates(
+    // SecTrustCreateWithCertificates は &trust に作成した SecTrust を書き込む。trust は
+    // この関数のローカル変数で、呼び出し中は ポインタ が有効。成功時だけ後続で使う。
+    let status = unsafe SecTrustCreateWithCertificates(
       certificateChain as CFArray,
       policy,
       &trust)
@@ -72,7 +74,9 @@ final class IOSCertificateVerifier: NSObject, RTCSSLCertificateVerifier {
     }
 
     var error: CFError?
-    let result = SecTrustEvaluateWithError(trust, &error)
+    // SecTrustEvaluateWithError は error に CFError を書き込む。error はこの関数の
+    // ローカル変数で、呼び出し中は ポインタ が有効。結果とあわせて直後に確認する。
+    let result = unsafe SecTrustEvaluateWithError(trust, &error)
     if !result, let error {
       let nsError = error as Error as NSError
       Logger.debug(
@@ -97,7 +101,9 @@ final class IOSCertificateVerifier: NSObject, RTCSSLCertificateVerifier {
 
     let policy = SecPolicyCreateSSL(true, nil)
     var trust: SecTrust?
-    let createStatus = SecTrustCreateWithCertificates(
+    // SecTrustCreateWithCertificates は &trust に作成した SecTrust を書き込む。trust は
+    // この関数のローカル変数で、呼び出し中は ポインタ が有効。成功時だけ後続で使う。
+    let createStatus = unsafe SecTrustCreateWithCertificates(
       certificateChain as CFArray,
       policy,
       &trust)
@@ -127,7 +133,9 @@ final class IOSCertificateVerifier: NSObject, RTCSSLCertificateVerifier {
     }
 
     var error: CFError?
-    let result = SecTrustEvaluateWithError(trust, &error)
+    // SecTrustEvaluateWithError は error に CFError を書き込む。error はこの関数の
+    // ローカル変数で、呼び出し中は ポインタ が有効。結果とあわせて直後に確認する。
+    let result = unsafe SecTrustEvaluateWithError(trust, &error)
     if !result, let error {
       let nsError = error as Error as NSError
       Logger.debug(

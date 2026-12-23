@@ -173,12 +173,7 @@ extension Log: CustomStringConvertible {
   }()
 
   public var description: String {
-    String(
-      format: "%@ %@ %@: %@",
-      Log.formatter.string(from: timestamp),
-      type.description,
-      level.description,
-      message)
+    "\(Log.formatter.string(from: timestamp)) \(type.description) \(level.description): \(message)"
   }
 }
 

@@ -6,14 +6,19 @@ func currentMachineName() -> String {
   let machineKey = "hw.machine"
   let machineKeyPtr = UnsafeMutableBufferPointer<Int8>
     .allocate(capacity: machineKey.utf8CString.count)
-  _ = machineKeyPtr.initialize(from: machineKey.utf8CString)
+  // machineKey.utf8CString と同じ長さのバッファへ初期化する。allocate 直後の
+  // baseAddress は非 nil で、machineKeyPtr はこの関数の終わりまで解放しない。
+  _ = unsafe machineKeyPtr.initialize(from: machineKey.utf8CString)
   var machineNameLen = 0
+  // 最初の sysctlbyname は hw.machine の文字列に必要なバッファ長を machineNameLen へ返す。
   // allocate 直後の UnsafeMutableBufferPointer は非 nil が保証される
   // swiftlint:disable:next force_unwrapping
-  sysctlbyname(machineKeyPtr.baseAddress!, nil, &machineNameLen, nil, 0)
+  unsafe sysctlbyname(machineKeyPtr.baseAddress!, nil, &machineNameLen, nil, 0)
   let machineNamePtr = UnsafeMutableBufferPointer<Int8>
     .allocate(capacity: machineNameLen)
-  sysctlbyname(
+  // machineNameLen バイトのバッファへ hw.machine の文字列を書き込む。machineNamePtr は
+  // 最初の sysctlbyname が返した長さで確保しており、書き込み範囲はこの長さに収まる。
+  unsafe sysctlbyname(
     // allocate 直後の UnsafeMutableBufferPointer は非 nil が保証される
     // swiftlint:disable:next force_unwrapping
     machineKeyPtr.baseAddress!,
@@ -21,11 +26,14 @@ func currentMachineName() -> String {
     // swiftlint:disable:next force_unwrapping
     machineNamePtr.baseAddress!,
     &machineNameLen, nil, 0)
+  // sysctlbyname が書き込んだ NUL 終端の文字列を読む。machineNamePtr の寿命はこの関数の
+  // 終わりまでで、読み取りはそれより前に完了する。
   // allocate 直後の UnsafeMutableBufferPointer は非 nil が保証される
   // swiftlint:disable:next force_unwrapping
-  let machineName = String.init(cString: machineNamePtr.baseAddress!)
-  machineKeyPtr.deallocate()
-  machineNamePtr.deallocate()
+  let machineName = unsafe String.init(cString: machineNamePtr.baseAddress!)
+  // 確保したバッファを解放する。どちらも allocate と対になっている。
+  unsafe machineKeyPtr.deallocate()
+  unsafe machineNamePtr.deallocate()
   return machineName
 }
 
