@@ -3,38 +3,101 @@ import UIKit
 
 /// :nodoc:
 func currentMachineName() -> String {
-  let machineKey = "hw.machine"
-  let machineKeyPtr = UnsafeMutableBufferPointer<Int8>
-    .allocate(capacity: machineKey.utf8CString.count)
-  // machineKey.utf8CString と同じ長さのバッファへ初期化する。allocate 直後の
-  // baseAddress は非 nil で、machineKeyPtr はこの関数の終わりまで解放しない。
-  _ = unsafe machineKeyPtr.initialize(from: machineKey.utf8CString)
-  var machineNameLen = 0
-  // 最初の sysctlbyname は hw.machine の文字列に必要なバッファ長を machineNameLen へ返す。
+  currentSysctlString(sysctlName: "hw.machine")
+}
+
+/// 指定した sysctl name の値を文字列として取得します。取得に失敗した場合は空文字を返します。
+///
+/// 値を NUL 終端された文字列として取得できる sysctl name だけを受け付けます。
+/// name に NUL を含む場合と、取得した値を文字列として読めない場合は空文字を返します。
+/// :nodoc:
+func currentSysctlString(sysctlName: String) -> String {
+  // sysctlbyname は name を C 文字列として読む。埋め込み NUL があると後続が黙って
+  // 切り捨てられるため、そのような name は受け付けない。
+  guard !sysctlName.utf8.contains(0) else {
+    Logger.warn(type: .sora, message: "failed to read sysctl value: name contains NUL")
+    return ""
+  }
+
+  let sysctlNamePtr = UnsafeMutableBufferPointer<Int8>
+    .allocate(capacity: sysctlName.utf8CString.count)
+  // sysctlName.utf8CString と同じ長さのバッファへ初期化する。allocate 直後の
+  // baseAddress は非 nil で、sysctlNamePtr は defer で関数の終わりに解放する。
+  _ = unsafe sysctlNamePtr.initialize(from: sysctlName.utf8CString)
+  defer {
+    // allocate と対になっており、エラーで早期 return する経路でも必ず解放する。
+    unsafe sysctlNamePtr.deallocate()
+  }
   // allocate 直後の UnsafeMutableBufferPointer は非 nil が保証される
   // swiftlint:disable:next force_unwrapping
-  unsafe sysctlbyname(machineKeyPtr.baseAddress!, nil, &machineNameLen, nil, 0)
-  let machineNamePtr = UnsafeMutableBufferPointer<Int8>
-    .allocate(capacity: machineNameLen)
-  // machineNameLen バイトのバッファへ hw.machine の文字列を書き込む。machineNamePtr は
-  // 最初の sysctlbyname が返した長さで確保しており、書き込み範囲はこの長さに収まる。
-  unsafe sysctlbyname(
-    // allocate 直後の UnsafeMutableBufferPointer は非 nil が保証される
-    // swiftlint:disable:next force_unwrapping
-    machineKeyPtr.baseAddress!,
-    // allocate 直後の UnsafeMutableBufferPointer は非 nil が保証される
-    // swiftlint:disable:next force_unwrapping
-    machineNamePtr.baseAddress!,
-    &machineNameLen, nil, 0)
-  // sysctlbyname が書き込んだ NUL 終端の文字列を読む。machineNamePtr の寿命はこの関数の
-  // 終わりまでで、読み取りはそれより前に完了する。
+  let sysctlNameBase = sysctlNamePtr.baseAddress!
+
+  var valueLen = 0
+  // 1 回目の sysctlbyname は値を書き込まず、必要なバッファ長を oldlenp へ書き込む。
+  let lengthResult = unsafe sysctlbyname(sysctlNameBase, nil, &valueLen, nil, 0)
+  // 戻り値が 0 以外なら取得に失敗している。valueLen が 0 以下の場合もバッファを
+  // 確保して読む対象がない。
+  guard isUsableSysctlLength(result: lengthResult, length: valueLen) else {
+    Logger.warn(
+      type: .sora,
+      message:
+        "failed to read sysctl value length: name=\(sysctlName), result=\(lengthResult), length=\(valueLen)"
+    )
+    return ""
+  }
+
+  let valuePtr = UnsafeMutableBufferPointer<Int8>.allocate(capacity: valueLen)
+  defer {
+    // allocate と対になっており、2 回目の sysctlbyname が失敗しても必ず解放する。
+    unsafe valuePtr.deallocate()
+  }
   // allocate 直後の UnsafeMutableBufferPointer は非 nil が保証される
   // swiftlint:disable:next force_unwrapping
-  let machineName = unsafe String.init(cString: machineNamePtr.baseAddress!)
-  // 確保したバッファを解放する。どちらも allocate と対になっている。
-  unsafe machineKeyPtr.deallocate()
-  unsafe machineNamePtr.deallocate()
-  return machineName
+  let valueBase = valuePtr.baseAddress!
+
+  // 2 回目の sysctlbyname は、確保したバッファへ値を書き込み、成功時には valueLen を
+  // 実際にコピーしたバイト数へ更新する。
+  let valueResult = unsafe sysctlbyname(sysctlNameBase, valueBase, &valueLen, nil, 0)
+  // 2 回目の戻り値と、更新後の長さが確保したバッファの範囲に収まるかを確認する。
+  guard
+    isUsableSysctlLength(
+      result: valueResult, length: valueLen, capacity: valuePtr.count)
+  else {
+    Logger.warn(
+      type: .sora,
+      message:
+        "failed to read sysctl value: name=\(sysctlName), result=\(valueResult), length=\(valueLen), capacity=\(valuePtr.count)"
+    )
+    return ""
+  }
+  // String(cString:) が読む範囲がバッファ内に収まり、NUL で終端されていることを
+  // 確認してから文字列へ変換する。
+  guard unsafe valuePtr[valueLen - 1] == 0 else {
+    Logger.warn(
+      type: .sora,
+      message: "failed to read sysctl value: name=\(sysctlName), value is not NUL-terminated")
+    return ""
+  }
+  // sysctlbyname が書き込んだ NUL 終端の文字列を読む。valuePtr はこの関数の終わりに
+  // defer で解放されるまで有効で、String(cString:) は値をコピーする。
+  return unsafe String.init(cString: valueBase)
+}
+
+/// 1 回目の `sysctlbyname` の戻り値と得られた長さが、値の読み出しに使えるかを返します。
+///
+/// NUL 終端は確認しません。
+/// 境界値をテストから検証するため internal としています。公開 API ではありません。
+func isUsableSysctlLength(result: Int32, length: Int) -> Bool {
+  result == 0 && length > 0
+}
+
+/// 2 回目の `sysctlbyname` の戻り値と得られた長さが、確保したバッファの範囲に
+/// 収まるかを返します。
+///
+/// NUL 終端は確認しません。
+/// 境界値をテストから検証するため internal としています。公開 API ではありません。
+func isUsableSysctlLength(result: Int32, length: Int, capacity: Int) -> Bool {
+  isUsableSysctlLength(result: result, length: length) && length <= capacity
 }
 
 /// :nodoc:
