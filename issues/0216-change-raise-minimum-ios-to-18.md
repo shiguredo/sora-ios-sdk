@@ -3,11 +3,11 @@
 - Created: 2026-12-24
 - Completed: {YYYY-MM-DD}
 - Branch: feature/change-raise-minimum-ios-to-18
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-24
 
 ## 目的
 
-iOS の下限サポートバージョンを 14 から 18 に上げる。iOS 18 の対応端末は A12 Bionic 以降であり、対応端末を A12 以降に限定して iOS 14〜17 向けの互換分岐と検証を終了する。後方互換のない変更であり、Sora を利用するアプリは deployment target を iOS 18.0 以上に上げる必要がある。
+iOS の下限サポートバージョンを 14 から 18 に上げる。iOS 18 の対応 iPhone は A12 Bionic 以降であり、A11 以前の iPhone はサポート対象外になる。iPadOS 18 は A10 Fusion を搭載する iPad (第 7 世代) もサポートするため、対応端末の下限は iPhone と iPad で異なる。iOS 14〜17 向けの互換分岐と検証を終了する。後方互換のない変更であり、Sora を利用するアプリは deployment target を iOS 18.0 以上に上げる必要がある。
 
 ## 現状
 
@@ -24,12 +24,12 @@ iOS の下限サポートバージョンを 14 から 18 に上げる。iOS 18 �
 
 ## 設計方針
 
-- `Package.swift` と `TestConsumers/Swift6Consumer/Package.swift` の `platforms` を `.iOS(.v18)` に変更する。`swift-tools-version` は 6.3 のままで変更しない
+- `Package.swift` と `TestConsumers/Swift6Consumer/Package.swift` の `platforms` を `.iOS(.v18)` に変更する。`swift-tools-version` はルートの `Package.swift` が 6.3、consumer の `Package.swift` が 6.2 のままで変更しない
 - `Makefile` の `API_TARGET` を `arm64-apple-ios18.0` に変更する。baseline は `make api-baseline` で再生成し、`make api-check-fresh` が成功することを確認する。baseline JSON には target や availability の情報がないため JSON の差分は出ない見込みだが、`info.txt` の `target` は `arm64-apple-ios18.0` に変わる
-- `0208` と `Package.swift` / `README.md` / `Makefile` / baseline が重なる。`0208` が先に完了した場合は Xcode 27.2 / `iphoneos27.2` と `iphoneos27.2.*` の baseline を前提に同じ手順を行う。`0208` が未完了なら現在の Xcode 26.6 / `iphoneos26.5` で行う
+- `0208` と `README.md` / `skills/sora-ios-sdk/SKILL.md` / `Makefile` / baseline / `CHANGES.md` が重なる。`0208` が先に完了した場合は Xcode 27.2 / `iphoneos27.2` と `iphoneos27.2.*` の baseline を前提に同じ手順を行う。`0208` が未完了なら現在の Xcode 26.6 / `iphoneos26.5` で行う
 - `README.md` と `skills/sora-ios-sdk/SKILL.md` の iOS 条件を iOS 18 以降に変更する。外部カメラの「iPadOS 17.0 以降」とサンプルコードの `#available(iOS 17.0, *)` を削除する。USB-C 搭載 iPad という条件は残す
-- `Sora/CameraVideoCapturer.swift` の `CameraVideoCapturer.devices` から `#available(iOS 17.0, *)` のガードを削除し、doc comment の iPadOS 17.0 以降の記述も削除する。`SoraTests/CameraVideoCapturerTests.swift` の `testDevicesContainExternalCameraOnIPad` から `#available(iOS 17.0, *)` と `XCTSkip` を削除する
-- `CHANGES.md` の `## develop` の main 先頭に `- [CHANGE] 対応する最低 iOS を 18.0 に上げる` を担当者行付きで追記し、iOS 18.0 未満がサポート対象外になってアプリの deployment target を iOS 18.0 以上に上げる必要があることを書く
+- `Sora/CameraVideoCapturer.swift` の `CameraVideoCapturer.devices` から `#available(iOS 17.0, *)` のガードを削除し、`CameraVideoCapturer.devices` と `CameraSettings.deviceID` の doc comment から iPadOS 17.0 以降の記述を削除する。`SoraTests/CameraVideoCapturerTests.swift` の `testDevicesContainExternalCameraOnIPad` から `#available(iOS 17.0, *)` と `XCTSkip` を削除し、doc comment の iPadOS 17.0 以降の記述も削除する
+- `CHANGES.md` の `## develop` の main 先頭に `- [CHANGE] 対応する最低 iOS を 18.0 に上げる` を担当者行付きで追記し、iOS 18.0 未満がサポート対象外になってアプリの deployment target を iOS 18.0 以上に上げる必要があることを書く。あわせて、`## develop` に既にある外部カメラの `[ADD]` 行から「iPadOS 17.0 以降の」を削除し、USB-C 搭載 iPad の条件だけを残す (リリース済みの履歴は変更しない)
 - `.github/workflows/`、`.jazzy.yaml`、`Sora/Info.plist`、`PrivacyInfo.xcprivacy`、`Package.resolved` は変更しない
 - README 等に iOS 14 の記述を残さない。ただし `CHANGES.md` のリリース済みの履歴と `issues/` は変更しない
 
@@ -61,7 +61,7 @@ iOS の下限サポートバージョンを 14 から 18 に上げる。iOS 18 �
 - `make fmt-lint` と `make lint` が違反 0 件である
 - `swift package dump-package` の `platforms` が iOS `18.0` を示す
 - `arm64-apple-ios18.0-simulator` 向けの型検査で `Sora` / `SoraTests` が error 0 件になり、iOS 18 の deployment target 化で新しい非推奨警告やコンパイルエラーが出ない
-- `Sora` / `SoraTests` / `README.md` / `skills/sora-ios-sdk/SKILL.md` に `#available(iOS 17` や `iPadOS 17.0` の記述が残っていない (リリース済みの `CHANGES.md` と `issues/` は除く)
+- `Sora` / `SoraTests` / `README.md` / `skills/sora-ios-sdk/SKILL.md` に `#available(iOS 17` や `iPadOS 17.0` の記述が残っておらず、`CHANGES.md` の `## develop` にも `iPadOS 17.0` の記述が残っていないこと (リリース済みの `CHANGES.md` の履歴と `issues/` は除く)
 - feature branch の CI で `Build` / `Consumer Test` / `E2E Test` が成功する
 
 ## 完了条件
@@ -70,14 +70,15 @@ iOS の下限サポートバージョンを 14 から 18 に上げる。iOS 18 �
 - `Makefile` の `API_TARGET` が `arm64-apple-ios18.0`、公開 API baseline の `info.txt` の `target` が `arm64-apple-ios18.0` で、`make api-check-fresh` が成功すること
 - `README.md` のシステム条件と `skills/sora-ios-sdk/SKILL.md` の動作条件が iOS 18 以降になっており、外部カメラの iOS 17 分岐が削除されていること
 - `Sora` / `SoraTests` から iOS 17 向けの availability 分岐が削除されていること
+- `Sora` / `SoraTests` / `README.md` / `skills/sora-ios-sdk/SKILL.md` に `#available(iOS 17` や `iPadOS 17.0` の記述が残っておらず、`CHANGES.md` の `## develop` にも `iPadOS 17.0` の記述が残っていないこと (リリース済みの `CHANGES.md` の履歴と `issues/` は除く)
 - `CHANGES.md` の `## develop` に `[CHANGE]` が担当者行付きで追記されていること
-- テスト方針の build / consumer / negative / API / fmt-lint / lint / 型検査 / CI がすべて成功すること
+- テスト方針のすべての検査 (build / consumer / negative / API / fmt-lint / lint / `swift package dump-package` / 型検査 / 残存記述検査 / CI) が成功すること
 - `README.md` / `skills/sora-ios-sdk/SKILL.md` / `Package.swift` / `Makefile` / `TestConsumers/Swift6Consumer/Package.swift` に iOS 14 を前提にした記述が残っていないこと
 
 ## 関連 issue
 
-- `0208`: Xcode 27 以降の toolchain への更新。本 issue と同じ設定・baseline を変更するため、先に完了するか並行して調整する
+- `0208`: Xcode 27 以降の toolchain への更新。本 issue と `README.md` / `skills/sora-ios-sdk/SKILL.md` / `Makefile` / baseline / `CHANGES.md` が重なるため、先に完了するか並行して調整する
 - `0072`: `SampleBufferVideoRenderer` の追加。iOS 14 据え置きと `AVSampleBufferDisplayLayer` 採用を前提にしており、本 issue 完了後に前提を同期する
 - `0192`: iOS 27 以降の ScreenCaptureKit 対応。`iOS 14-26` の ReplayKit の記述を本 issue 完了後に同期する
 - `0059` (pending): VP9 HWA 対応。最小 iOS 14 と A11 以前の記述を本 issue 完了後に同期する
-- `0210` / `0213` / `0206` / `0070` / `0144`: 調査時の前提に iOS 14 を含むため、本 issue 完了後に `refresh-issue` で同期する
+- `0017` / `0210` / `0213` / `0206` / `0070` / `0144`: 調査時の前提に iOS 14 を含むため、本 issue 完了後に `refresh-issue` で同期する
