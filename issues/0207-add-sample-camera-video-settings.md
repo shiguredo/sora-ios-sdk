@@ -1,7 +1,7 @@
 # VideoChat、Simulcast、Spotlight サンプルでカメラの解像度・出力サイズ・フィットモードを指定できるようにする
 
 - Created: 2026-12-14
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-24
 - Branch: feature/add-sample-camera-video-settings
 - Polished: 2026-12-17
 - Deps-Open: 0209
@@ -77,3 +77,13 @@
 - `sora-ios-sdk-samples/SamplesApp/SamplesApp/Shared/CameraResolutionPickerTableViewCell.swift`
 - `sora-ios-sdk-samples/SamplesApp/SamplesApp/Shared/VideoOutputSizePickerTableViewCell.swift`
 - `sora-ios-sdk-samples/CHANGES.md`
+
+## 解決方法
+
+- `SamplesApp/SamplesApp/Shared/` に `CameraResolutionPickerTableViewCell` と `VideoOutputSizePickerTableViewCell` を追加した。解像度は `CameraSettings.Resolution` の全 7 case、既定は `.hd720p`。映像出力サイズは「指定しない」と 2 以上の偶数のプリセット 6 種類、既定は「指定しない」。フィットモードは contain / cover で既定は `.cover` とした。
+- `VideoChat.storyboard`、`Simulcast.storyboard`、`Spotlight.storyboard` の「配信設定」セクション末尾に解像度・映像出力サイズ・フィットモードの行を追加し、footer に各設定の説明を追記した。Simulcast / Spotlight の既存セクション名「映像コーデック」は「配信設定」に変更した。footer の高さは自動計算にして長文がクリップされないようにした。
+- 各 ConfigViewController の `tableView(_:didSelectRowAt:)` で picker を開くようにし、接続時に `configuration.cameraSettings.resolution` / `width` / `height` / `fitMode` を設定するようにした。映像出力サイズ未指定時は `width` / `height` を未設定のままにする。`cameraSettings.isEnabled` は従来どおり `true` のままとした。
+- DecoStreaming は独自の `AVCaptureSession` で映像を生成しており `Configuration.cameraSettings` が反映されないため対象外とした。
+- `sora-ios-sdk-samples/CHANGES.md` の `## develop` に `[ADD]` として、VideoChat、Simulcast、Spotlight の 3 サンプルへの追加を記載した。
+- `SamplesApp` を Xcode 27.0 / iphoneos27.0 / arm64 / Release で build し、成功を確認した。`make fmt-lint TARGET_PATH=SamplesApp` は `SamplesApp` ディレクトリで実行して通過した。Xcode 26.6 / iphoneos26.5 条件での build と実機での contain / cover・解像度切り替えの確認は未実施である。
+- 0209 は pending のままである。samples は `2027.1.0-canary.1` を固定しており、正式リリース公開後に 0209 で SDK 依存と README のバージョン表記を更新する必要がある。
