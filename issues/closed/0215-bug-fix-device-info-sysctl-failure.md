@@ -28,7 +28,7 @@
 - `String(cString:)` は、2 回目の `sysctlbyname` が成功した後に、`valueLen > 0` かつ `valueLen <= valuePtr.count` であり、`valuePtr[valueLen - 1] == 0` で NUL 終端されていることを確認してから呼ぶ。コメントを成功時・失敗時の挙動に合わせて修正する。
 - 値が NUL 終端された文字列である sysctl name だけを受け取る契約を doc comment に明記する。埋め込み NUL を含む name は受け付けない。
 - `Sora/DeviceInfo.swift` に sysctl name を引数に取る internal な `currentSysctlString(sysctlName:)` を追加し、`currentMachineName()` は `"hw.machine"` を渡す。
-- 戻り値、長さ、容量の判定は副作用のない internal な `isUsableSysctlLength(result:length:capacity:)` に分け、境界値をテストする。
+- 戻り値、長さ、容量の判定は副作用のない internal な `isUsableSysctlLength` に分け、境界値をテストする。
 - 失敗経路のテストは、モックやスタブを使わずに実 `sysctlbyname` で検証する。存在しない sysctl name、NUL 終端されない値を返す `hw.cputype`、埋め込み NUL を含む name を渡すテストを追加する。
 - 失敗時は空文字を返し、原因を追えるよう `Logger.warn(type: .sora, message:)` で警告ログを出力する。
 
@@ -45,7 +45,7 @@
 
 ## 変更対象
 
-- `Sora/DeviceInfo.swift` の `currentMachineName()`、`currentSysctlString(sysctlName:)`、`isUsableSysctlLength(result:length:capacity:)`
+- `Sora/DeviceInfo.swift` の `currentMachineName()`、`currentSysctlString(sysctlName:)`、`isUsableSysctlLength(result:length:)`、`isUsableSysctlLength(result:length:capacity:)`
 - `SoraTests/DeviceInfoTests.swift`
 - `CHANGES.md` の `## develop` の `[FIX]` エントリ
 
@@ -58,7 +58,9 @@
 
 ### 1. sysctl の戻り値と長さの検証
 
-`Sora/DeviceInfo.swift` に sysctl name を引数に取る internal helper `currentSysctlString(sysctlName:)` を追加し、`currentMachineName()` は `"hw.machine"` を渡すようにした。1 回目と 2 回目の `sysctlbyname` の戻り値と得られた長さを `isUsableSysctlLength` で確認するようにした。2 回目は確保したバッファの容量も確認する。
+`Sora/DeviceInfo.swift` に sysctl name を引数に取る internal helper `currentSysctlString(sysctlName:)` を追加し、`currentMachineName()` は `"hw.machine"` を渡すようにした。1 回目で必要なバッファ長を取得し、2 回目で確保したバッファへ値を書き込む 2 段階の呼び出しは元実装から変更していない。
+
+1 回目の戻り値と長さは `isUsableSysctlLength(result:length:)` で確認し、2 回目の戻り値と長さは確保したバッファの容量を含めて `isUsableSysctlLength(result:length:capacity:)` で確認する。
 
 2 回目の成功後に `valueLen > 0`、`valueLen <= valuePtr.count`、`valuePtr[valueLen - 1] == 0` を確認してから `String(cString:)` を呼ぶようにした。失敗時は空文字を返す。確保した `sysctlNamePtr` と `valuePtr` は `defer` で全経路で解放する。sysctl name に埋め込み NUL がある場合も受け付けない。
 
@@ -66,7 +68,7 @@
 
 `SoraTests/DeviceInfoTests.swift` に、存在しない sysctl name、埋め込み NUL、NUL 終端されない値を返す `hw.cputype` の失敗経路のテストを追加した。`isUsableSysctlLength` の戻り値、長さ、容量の境界値テストも追加した。実 `sysctlbyname` のみを使い、モックやスタブは使用していない。
 
-失敗時は原因を追えるよう `Logger.warn(type: .sora, message:)` で警告ログを出力する。失敗時に警告ログが出力されることは `LoggerCapture` を使ったテストで確認する。`CHANGES.md` の `## develop` に `[FIX]` エントリを追加した。
+失敗時は原因を追えるよう `Logger.warn(type: .sora, message:)` で警告ログを出力する。対象は埋め込み NUL を含む name、1 回目の `sysctlbyname` の失敗、2 回目の失敗、末尾が NUL でない場合の 4 経路である。失敗時に警告ログが出力されることは `LoggerCapture` を使ったテストで確認する。`CHANGES.md` の `## develop` に `[FIX]` エントリを追加した。
 
 ### 3. 検証
 
