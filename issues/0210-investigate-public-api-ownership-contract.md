@@ -38,6 +38,17 @@
 - 使用した Xcode / SDK / Swift のバージョン、実行コマンド、確認した `sora-ios-sdk-samples` / `sora-ios-sdk-quickstart` のブランチとコミットを記録する。
 - 調査結果と利用者への回答文面はこの issue に記録する。
 
+## 調査結果: 利用可能な Swift の所有権関連機能
+
+現行のシステム条件は iOS 14 以降、Xcode 26.6 以降 (Swift 6 言語モード) である (`README.md` の「システム条件」と `Package.swift`)。手元の Swift 6.4 (swiftlang-6.4.0.34.1) と `iPhoneOS27.0.sdk` で、`arm64-apple-ios14.0` を対象に `xcrun swiftc -typecheck` で確認した結果は次のとおりである。Xcode 26.6 の標準ライブラリの宣言は `MacOSX26.5.sdk` の `Swift.swiftinterface` で確認した。
+
+- `Span` / `MutableSpan`: Swift 6.2 の標準ライブラリで、iOS 12.2 以降で利用できる。iOS 14 を対象にした型チェックは成功した。`MutableSpan` は非 Copyable なため、関数引数には `borrowing` / `inout` / `consuming` の指定が必要である。どちらも非 Escapable なので、プロパティへの保存や、生存期間の注釈のない戻り値にはできない。借りたメモリ範囲を表す用途に限られ、`VideoFrame` の所有権移動そのものを表す型ではない。
+- `~Escapable`: Swift 6.2 の言語機能で、OS の availability には依存しない。`Span` / `MutableSpan` を使うだけなら追加のコンパイラフラグは不要である。一方、独自の非 Escapable 型に `@_lifetime` で生存期間の依存を書くには、Swift 6.4 では `-enable-experimental-feature Lifetimes` が必要だった。`@lifetime` はエラーになり、`@_lifetime` を使うよう警告される。公開 API の借用ビューを独自型で返す設計は、experimental の Lifetimes に依存する。
+- `InlineArray`: Swift 6.2 の標準ライブラリだが、`@available(iOS 26.0, *)` が付いている。iOS 14 対象では `if #available(iOS 26, *)` の外で使うとコンパイルエラーになるため、無条件に公開 API の型としては使えない。
+- `Ref` / `MutableRef`: Xcode 27 (Swift 6.4) の標準ライブラリで追加され、`@available(iOS 27.0, *)` が付いている。Xcode 26.6 の標準ライブラリには型が存在しない。利用には Xcode 27 への移行 (`0208`) と、iOS 27 以降での availability 制限が必要である。
+
+現行の iOS 14 / Xcode 26.6 の条件で無条件に公開 API へ使えるのは `Span` / `MutableSpan` と `~Escapable` である。ただし、借用ビューを戻り値として公開するには独自の非 Escapable 型と experimental の Lifetimes が必要になり、`InlineArray` は minimum iOS 26、`Ref` / `MutableRef` は Xcode 27 と minimum iOS 27 への引き上げが前提になる。所有権契約を型で明示する方針を決める際は、これらの制約を踏まえる必要がある。
+
 ## 完了条件
 
 - 公開 API の所有権契約を持つ API と、その契約が borrow / consume / transfer のどれに当たるかが一覧化されていること。
