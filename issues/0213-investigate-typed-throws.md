@@ -3,7 +3,7 @@
 - Created: 2026-12-21
 - Completed: {YYYY-MM-DD}
 - Branch: feature/investigate-typed-throws
-- Polished: {YYYY-MM-DD}
+- Polished: 2026-12-24
 
 ## 目的
 
