@@ -1,7 +1,7 @@
-# DeviceInfo の currentMachineName() で sysctl 失敗時に未初期化メモリを読まないようにする
+# DeviceInfo の currentMachineName() で sysctl 失敗時の未初期化・範囲外のメモリ読み取りを防ぐ
 
 - Created: 2026-12-22
-- Completed: {YYYY-MM-DD}
+- Completed: 2026-12-24
 - Branch: feature/fix-device-info-sysctl-failure
 - Polished: 2026-12-23
 
@@ -19,28 +19,59 @@
 ## 再現手順
 
 - `sysctlbyname("hw.machine", ...)` が失敗する状況で `currentMachineName()` を呼ぶ。失敗時は `machineNameLen` が 0 のまま、または 2 回目の呼び出し後も無効なバッファのまま `String(cString:)` に到達する。通常の成功環境では再現しない。
+- 実 API の失敗経路は、存在しない sysctl name を `currentSysctlString(sysctlName:)` に渡して確認する。2 回目の呼び出しが成功しても末尾が NUL でない値を返す sysctl name (例: `hw.cputype`) を渡した場合は空文字を返す。
 
 ## 設計方針
 
-- 1 回目と 2 回目の `sysctlbyname` の戻り値が `0` であることを確認し、成功した場合だけ得られた長さを使用する。`machineNameLen > 0` を確認し、失敗時は空文字を返す。
-- 確保した `machineKeyPtr` と `machineNamePtr` は `defer` で確実に `deallocate()` する。エラー時の早期 return でもリークしないようにする。
-- `String(cString:)` は、2 回目の `sysctlbyname` が成功した後に、`machineNameLen > 0` かつ `machineNameLen <= machineNamePtr.count` であり、`machineNamePtr[machineNameLen - 1] == 0` で NUL 終端されていることを確認してから呼ぶ。コメントを成功時・失敗時の挙動に合わせて修正する。
-- 失敗経路のテストは、モックやスタブを使わずに実 `sysctlbyname` で検証する。`Sora/DeviceInfo.swift` に sysctl key を引数に取る internal な helper を追加し、`currentMachineName()` は `"hw.machine"` を渡す。テストは存在しない key を helper に渡して失敗経路を確認する。
+- 1 回目と 2 回目の `sysctlbyname` の戻り値が `0` であることを確認し、成功した場合だけ得られた長さを使用する。`valueLen > 0` を確認し、失敗時は空文字を返す。
+- 確保した `sysctlNamePtr` と `valuePtr` は `defer` で確実に `deallocate()` する。エラー時の早期 return でもリークしないようにする。
+- `String(cString:)` は、2 回目の `sysctlbyname` が成功した後に、`valueLen > 0` かつ `valueLen <= valuePtr.count` であり、`valuePtr[valueLen - 1] == 0` で NUL 終端されていることを確認してから呼ぶ。コメントを成功時・失敗時の挙動に合わせて修正する。
+- 値が NUL 終端された文字列である sysctl name だけを受け取る契約を doc comment に明記する。埋め込み NUL を含む name は受け付けない。
+- `Sora/DeviceInfo.swift` に sysctl name を引数に取る internal な `currentSysctlString(sysctlName:)` を追加し、`currentMachineName()` は `"hw.machine"` を渡す。
+- 戻り値、長さ、容量の判定は副作用のない internal な `isUsableSysctlLength(result:length:capacity:)` に分け、境界値をテストする。
+- 失敗経路のテストは、モックやスタブを使わずに実 `sysctlbyname` で検証する。存在しない sysctl name、NUL 終端されない値を返す `hw.cputype`、埋め込み NUL を含む name を渡すテストを追加する。
+- 失敗時は空文字を返し、原因を追えるよう `Logger.warn(type: .sora, message:)` で警告ログを出力する。
 
 ## 完了条件
 
-- 2 回の `sysctlbyname` の戻り値が `0` であることと `machineNameLen > 0`、`machineNameLen <= machineNamePtr.count`、`machineNamePtr[machineNameLen - 1] == 0` が確認され、失敗時に未初期化または範囲外のメモリを `String(cString:)` で読まないこと。
+- 2 回の `sysctlbyname` の戻り値が `0` であることと `valueLen > 0`、`valueLen <= valuePtr.count`、`valuePtr[valueLen - 1] == 0` が確認され、失敗時に未初期化または範囲外のメモリを `String(cString:)` で読まないこと。
 - 失敗時に空文字が返り、成功時の `machineName` の取得結果が変わらないこと。
-- sysctl key を引数に取る internal な helper と、存在しない key を渡す実 API のテストで、モックやスタブを使わずに失敗経路が確認されていること。
-- `machineKeyPtr` と `machineNamePtr` がすべての経路で解放されること。
+- 失敗時に警告ログが出力されること。
+- sysctl name を引数に取る internal な helper と、存在しない sysctl name を渡す実 API のテストで、モックやスタブを使わずに失敗経路が確認されていること。
+- 戻り値、長さ、容量の各判定が境界値のテストで確認され、末尾 NUL の判定が `hw.cputype` を渡す実 API のテストで確認されていること。
+- 埋め込み NUL を含む sysctl name を渡すと空文字が返ること。
+- `sysctlNamePtr` と `valuePtr` がすべての経路で解放されること。
 - 既存の `DeviceInfoTests` が成功すること。
 
 ## 変更対象
 
-- `Sora/DeviceInfo.swift` の `currentMachineName()` と sysctl key を引数に取る internal な helper
+- `Sora/DeviceInfo.swift` の `currentMachineName()`、`currentSysctlString(sysctlName:)`、`isUsableSysctlLength(result:length:capacity:)`
 - `SoraTests/DeviceInfoTests.swift`
+- `CHANGES.md` の `## develop` の `[FIX]` エントリ
 
 ## 関連 issue
 
 - `0211`: strict memory safety mode 導入前の調査。`DeviceInfo.swift` の unsafe 使用を確認している。
 - `0212`: strict memory safety mode 導入。本問題は差分レビューで確認した。
+
+## 解決方法
+
+### 1. sysctl の戻り値と長さの検証
+
+`Sora/DeviceInfo.swift` に sysctl name を引数に取る internal helper `currentSysctlString(sysctlName:)` を追加し、`currentMachineName()` は `"hw.machine"` を渡すようにした。1 回目と 2 回目の `sysctlbyname` の戻り値と得られた長さを `isUsableSysctlLength` で確認するようにした。2 回目は確保したバッファの容量も確認する。
+
+2 回目の成功後に `valueLen > 0`、`valueLen <= valuePtr.count`、`valuePtr[valueLen - 1] == 0` を確認してから `String(cString:)` を呼ぶようにした。失敗時は空文字を返す。確保した `sysctlNamePtr` と `valuePtr` は `defer` で全経路で解放する。sysctl name に埋め込み NUL がある場合も受け付けない。
+
+### 2. テストとログ
+
+`SoraTests/DeviceInfoTests.swift` に、存在しない sysctl name、埋め込み NUL、NUL 終端されない値を返す `hw.cputype` の失敗経路のテストを追加した。`isUsableSysctlLength` の戻り値、長さ、容量の境界値テストも追加した。実 `sysctlbyname` のみを使い、モックやスタブは使用していない。
+
+失敗時は原因を追えるよう `Logger.warn(type: .sora, message:)` で警告ログを出力する。失敗時に警告ログが出力されることは `LoggerCapture` を使ったテストで確認する。`CHANGES.md` の `## develop` に `[FIX]` エントリを追加した。
+
+### 3. 検証
+
+- Xcode 27.0 / `iphoneos27.0` で `XCODE_SDK=iphoneos27.0 make build` が成功し、`StrictMemorySafety` / `UnnecessaryUnsafe` の診断は 0 件だった。
+- `xcodebuild build-for-testing -scheme Sora-Package` が成功し、シミュレータで `DeviceInfoTests` 18 件、`SoraTests` 全体 731 件 (skip 43) が失敗 0 件で成功した。
+- `make fmt-lint` が成功し、SwiftLint `--strict` は 73 ファイルで違反 0 件だった。
+- 公開 API は変更していない。
+- ローカルの入れ子 sandbox では Swift の `_SwiftifyImport` マクロを読み込めないため、device build と実 `sysctlbyname` を含むテストビルドは danger-full-access で実行した。
