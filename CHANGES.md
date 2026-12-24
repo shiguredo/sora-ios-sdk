@@ -100,6 +100,12 @@
   - 解凍に失敗したときのエラーログに DataChannel の label を含める
   - 圧縮を有効にした DataChannel の成功往復・受信失敗と `ZLibUtil.unzip` の境界値・zlib 形式のテストを追加する
   - @t-miya
+- [FIX] DeviceInfo の `currentMachineName()` で sysctl の取得に失敗したときに未初期化または範囲外のメモリを読む問題を修正する
+  - 1 回目と 2 回目の `sysctlbyname` の戻り値と、取得した長さを確認し、失敗した場合は空文字を返す
+  - 取得に失敗した場合は原因を追えるよう警告ログを出力する
+  - NUL 終端を確認してから文字列へ変換し、確保したバッファは失敗経路でも解放する
+  - sysctl name を引数に取る内部ヘルパーを追加し、存在しない sysctl name、埋め込み NUL を含む name、NUL 終端されない値を返す `hw.cputype` のテストと、戻り値、長さ、容量の判定のテストを追加する
+  - @t-miya
 
 ### misc
 

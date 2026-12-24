@@ -3,7 +3,8 @@ import XCTest
 
 @testable import Sora
 
-// `DeviceInfo.current` と lock 付き storage の並行性を検証します。
+// `DeviceInfo.current`、lock 付き storage の並行性、sysctl からの machineName 取得を
+// 検証します。
 //
 // モックやスタブは使わず、実 `DeviceInfo` / 実 `DeviceInfoStorage` / 実 `PeerChannel` /
 // 実 `Configuration` などの実コンポーネントだけを使います。
@@ -193,6 +194,105 @@ final class DeviceInfoTests: XCTestCase {
     XCTAssertEqual(
       collector.snapshot(), ["\(mainInfo.systemName) \(mainInfo.systemVersion)"],
       "main thread と background thread で同じ system 情報が得られること")
+  }
+
+  // MARK: - sysctl
+
+  /// 存在しない sysctl name を渡すと `currentSysctlString(sysctlName:)` が空文字を返すことを
+  /// 確認します。実 `sysctlbyname` の 1 回目の呼び出しが失敗する経路を helper 経由で
+  /// 通します。
+  func testCurrentSysctlStringWithUnknownSysctlNameReturnsEmpty() {
+    XCTAssertEqual(
+      currentSysctlString(sysctlName: "sora.ios.sdk.unknown.sysctl.name"), "",
+      "存在しない sysctl name では空文字が返ること")
+  }
+
+  /// 埋め込み NUL を含む sysctl name は受け付けず、空文字を返すことを確認します。
+  func testCurrentSysctlStringWithEmbeddedNULReturnsEmpty() {
+    XCTAssertEqual(
+      currentSysctlString(sysctlName: "hw.machine\0ignored"), "",
+      "埋め込み NUL を含む sysctl name では空文字が返ること")
+  }
+
+  /// NUL 終端されない値の sysctl name を渡すと、文字列として読まずに空文字を返すことを
+  /// 確認します。`hw.cputype` が `sysctlbyname` で取得でき、末尾のバイトが NUL では
+  /// ないことを先に確認します。
+  func testCurrentSysctlStringWithNonStringValueReturnsEmpty() {
+    var expectedLength = 0
+    let lengthResult = "hw.cputype".withCString { name in
+      sysctlbyname(name, nil, &expectedLength, nil, 0)
+    }
+    guard lengthResult == 0, expectedLength > 0 else {
+      XCTFail("hw.cputype の長さを取得できること")
+      return
+    }
+
+    var valueLength = expectedLength
+    var valueBytes = [Int8](repeating: 0, count: expectedLength)
+    let valueResult = "hw.cputype".withCString { name in
+      valueBytes.withUnsafeMutableBytes { buffer in
+        sysctlbyname(name, buffer.baseAddress, &valueLength, nil, 0)
+      }
+    }
+    guard valueResult == 0, valueLength == expectedLength else {
+      XCTFail("hw.cputype の値を取得できること")
+      return
+    }
+    XCTAssertNotEqual(
+      valueBytes[valueLength - 1], 0,
+      "hw.cputype の末尾のバイトが NUL でないこと")
+
+    XCTAssertEqual(
+      currentSysctlString(sysctlName: "hw.cputype"), "",
+      "NUL 終端されない値の sysctl name では空文字が返ること")
+  }
+
+  /// sysctl の取得に失敗したときに、原因を記録する警告ログが出力されることを確認します。
+  func testCurrentSysctlStringLogsWarningOnFailure() {
+    let capture = LoggerCapture(level: .debug, groups: [.channels])
+    XCTAssertEqual(
+      currentSysctlString(sysctlName: "sora.ios.sdk.unknown.sysctl.name"), "",
+      "存在しない sysctl name では空文字が返ること")
+    XCTAssertEqual(
+      currentSysctlString(sysctlName: "hw.machine\0ignored"), "",
+      "埋め込み NUL を含む sysctl name では空文字が返ること")
+    XCTAssertEqual(
+      currentSysctlString(sysctlName: "hw.cputype"), "",
+      "NUL 終端されない値の sysctl name では空文字が返ること")
+
+    XCTAssertEqual(capture.logs.count, 3, "失敗した回数だけ警告ログが出力されること")
+    XCTAssertTrue(
+      capture.logs.allSatisfy { $0.level == .warn }, "警告レベルで出力されること")
+    XCTAssertTrue(
+      capture.messages.allSatisfy { $0.contains("failed to read sysctl value") },
+      "sysctl の取得失敗が分かるメッセージであること")
+  }
+
+  /// `sysctlbyname` の戻り値、長さ、容量の判定を確認します。
+  func testIsUsableSysctlLength() {
+    XCTAssertTrue(
+      isUsableSysctlLength(result: 0, length: 6), "成功して長さが正なら使えること")
+    XCTAssertFalse(
+      isUsableSysctlLength(result: -1, length: 6), "失敗した場合は使えないこと")
+    XCTAssertFalse(
+      isUsableSysctlLength(result: 0, length: 0), "長さが 0 なら使えないこと")
+    XCTAssertFalse(
+      isUsableSysctlLength(result: 0, length: -1), "長さが負なら使えないこと")
+    XCTAssertTrue(
+      isUsableSysctlLength(result: 0, length: 6, capacity: 6),
+      "長さが容量と等しければ使えること")
+    XCTAssertTrue(
+      isUsableSysctlLength(result: 0, length: 5, capacity: 6),
+      "長さが容量未満でも使えること")
+    XCTAssertFalse(
+      isUsableSysctlLength(result: 0, length: 7, capacity: 6),
+      "長さが容量を超えるなら使えないこと")
+    XCTAssertFalse(
+      isUsableSysctlLength(result: -1, length: 6, capacity: 6),
+      "失敗した場合は容量が足りていても使えないこと")
+    XCTAssertFalse(
+      isUsableSysctlLength(result: 0, length: 0, capacity: 6),
+      "長さが 0 の場合は容量が足りていても使えないこと")
   }
 
   // MARK: - DeviceInfoStorage
